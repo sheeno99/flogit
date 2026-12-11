@@ -10,7 +10,7 @@ const ConfigSchema = z.object({
   location: z.string().min(1),
   signOff: z.array(z.string()).default([]),
   photosDir: z.string().default("~/iCloudPhotos/Photos"),
-  itemsDir: z.string().default("~/Flogit"),
+  itemsDir: z.string().default("~/flogit-items"),
   /** Adverts.ie "Shipping" boxes to tick; the rest are unticked. */
   advertsDelivery: z.array(z.enum(ADVERTS_DELIVERY)).min(1).default(["collection", "post"]),
 });

@@ -12,7 +12,7 @@ Take photos of things you want to sell, then tell Claude "list what I photograph
 - A Claude Code plugin: an MCP server (TypeScript + Playwright) plus a skill describing the workflow.
 - Photos come from your iCloud Photos folder (by time taken) or any folder you name. They're copied as upright JPEGs with EXIF/GPS removed; originals are never changed.
 - Each site gets its own browser profile in `~/.flogit/profiles/`. You sign in yourself, once, on the site's own page. The tool never sees your password.
-- Each item is a folder (`~/Flogit/batch-…/01-armchair/`) with its photos and a `listing.json`.
+- Each item is a folder (`~/flogit-items/batch-…/01-armchair/`) with its photos and a `listing.json`.
 
 ## Setup
 Needs Node.js 22.6+ and Google Chrome or Microsoft Edge.
