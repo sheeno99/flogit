@@ -7,7 +7,8 @@ export const CONDITIONS = ["new", "like_new", "good", "fair"] as const;
 export type Condition = (typeof CONDITIONS)[number];
 
 const SiteState = z.object({
-  status: z.enum(["previewed", "published"]),
+  /** saved: the site accepted the ad but this tool could not confirm it went live; check before posting again. */
+  status: z.enum(["previewed", "saved", "published"]),
   url: z.string().optional(),
   at: z.string(),
 });
@@ -18,7 +19,13 @@ export const ListingSchema = z.object({
   description: z.string().trim().min(1),
   price: z.number().positive(), // euro
   condition: z.enum(CONDITIONS),
-  category: z.object({ facebook: z.string().optional() }).default({}),
+  category: z
+    .object({
+      facebook: z.string().optional(),
+      /** Adverts.ie category path as shown on its site, e.g. "Home & Garden > Furniture > Armchairs". */
+      adverts: z.string().optional(),
+    })
+    .default({}),
   brand: z.string().optional(),
   size: z.string().optional(),
   colours: z.array(z.string()).optional(),
@@ -42,10 +49,38 @@ const FB_CONDITION: Record<Condition, string> = {
 };
 export const facebookCondition = (c: Condition) => FB_CONDITION[c];
 
+/** Site labels vary in case, dash style, spacing and "&" vs "and". */
+const normLabel = (t: string) =>
+  t.toLowerCase().replace(/[\u2013\u2014]/g, "-").replace(/&/g, "and").replace(/\s+/g, " ").trim();
+export const sameLabel = (a: string, b: string) => normLabel(a) === normLabel(b);
+
+/** "Home & Garden > Furniture > Armchairs" -> the category names to click, top level first. */
+export function advertsCategoryPath(category: string): string[] {
+  const parts = category.split(">").map((p) => p.trim());
+  if (parts.some((p) => !p)) throw new Error(`Bad Adverts category "${category}": use names joined by " > ", e.g. "Home & Garden > Furniture > Armchairs".`);
+  return parts;
+}
+
+/** Adverts has no condition list, only a "Brand new item, unused with original packing" box. */
+export const advertsBrandNew = (c: Condition) => c === "new";
+
+/** "Townsville, Dublin 4" -> area "Townsville", county "Dublin" (Adverts' County and Area dropdowns). */
+export function advertsPlace(location: string): { area: string | undefined; county: string } {
+  const parts = location.split(",").map((p) => p.trim()).filter((p) => p && !/^ireland$/i.test(p));
+  const county = (parts.at(-1) ?? "").replace(/^(county\s+|co\.\s*|co\s+)/i, "").replace(/\s+\d+\w?$/, "");
+  return { area: parts.length > 1 ? parts[0] : undefined, county };
+}
+
 /** Everything that ends up in the post, so publish can refuse if it changed since the preview. */
 export function fingerprint(l: Listing, photos: string[]): string {
   const { sites: _ignored, ...posted } = l;
   return crypto.createHash("sha256").update(JSON.stringify({ posted, photos })).digest("hex");
+}
+
+/** True if the page text shows the title's first 40 characters, ignoring case and spacing (sites may cut long titles). */
+export function pageShowsTitle(pageText: string, title: string): boolean {
+  const norm = (t: string) => t.toLowerCase().replace(/\s+/g, " ").trim();
+  return norm(pageText).includes(norm(title).slice(0, 40).trim());
 }
 
 /** True if the page text shows this exact price: "20" must not match "120" or "200"; "1000" matches "1,000". */

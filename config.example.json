@@ -4,5 +4,6 @@
     "Collection from <area>, or can post at the buyer's cost."
   ],
   "photosDir": "~/iCloudPhotos/Photos",
-  "itemsDir": "~/Flogit"
+  "itemsDir": "~/Flogit",
+  "advertsDelivery": ["collection", "post"]
 }

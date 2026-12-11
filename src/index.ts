@@ -8,10 +8,11 @@ import { loadConfig, isInside } from "./config.ts";
 import { resolveWindow } from "./timewindow.ts";
 import { findInWindow, findInFolder, copyToBatch, makeItems } from "./photos.ts";
 import { CONDITIONS, parseListing, readListing, writeListing, fullDescription, fingerprint, type Listing } from "./listing.ts";
-import { getContext, closeAll } from "./browser.ts";
+import { getContext, closeAll, type Site } from "./browser.ts";
 import { smoothLogin } from "./login.ts";
 import { facebookAuth, previewFacebook, publishFacebook, facebookMyListings } from "./sites/facebook.ts";
 import { searchComps } from "./sites/facebook-comps.ts";
+import { advertsAuth, previewAdverts, publishAdverts } from "./sites/adverts.ts";
 
 const server = new McpServer({ name: "flogit", version: "0.1.0" });
 
@@ -30,7 +31,7 @@ function ourFolder(folder: string): string {
   return path.resolve(folder);
 }
 
-function markSite(folder: string, l: Listing, site: string, status: "previewed" | "published", url?: string) {
+function markSite(folder: string, l: Listing, site: string, status: "previewed" | "saved" | "published", url?: string) {
   writeListing(folder, { ...l, sites: { ...l.sites, [site]: { status, url, at: new Date().toISOString() } } });
 }
 
@@ -105,12 +106,16 @@ server.registerTool(
       price: z.number().describe("Euro. The seller's own price, or your suggestion that they have agreed to."),
       condition: z.enum(CONDITIONS),
       facebook_category: z.string().optional().describe('Marketplace category, e.g. "Furniture", "Household", "Electronics & computers"'),
+      adverts_category: z
+        .string()
+        .optional()
+        .describe('Adverts.ie category path, names joined by " > " down to the most specific level, e.g. "Home & Garden > Furniture > Armchairs"'),
       brand: z.string().optional(),
       size: z.string().optional(),
       colours: z.array(z.string()).optional(),
     },
   },
-  async ({ folder: given, facebook_category, ...fields }) => {
+  async ({ folder: given, facebook_category, adverts_category, ...fields }) => {
     try {
       const cfg = loadConfig();
       const folder = ourFolder(given);
@@ -118,7 +123,11 @@ server.registerTool(
       const old = fs.existsSync(path.join(folder, "listing.json")) ? readListing(folder) : undefined;
       const l = parseListing({
         ...fields,
-        category: { ...old?.category, ...(facebook_category ? { facebook: facebook_category } : {}) },
+        category: {
+          ...old?.category,
+          ...(facebook_category ? { facebook: facebook_category } : {}),
+          ...(adverts_category ? { adverts: adverts_category } : {}),
+        },
         sites: old?.sites ?? {},
       });
       writeListing(folder, l);
@@ -183,8 +192,26 @@ server.registerTool(
   },
 );
 
-/** The item whose draft is on screen, and exactly what was filled in, so publish can't post something else. */
-let previewed: { folder: string; print: string } | null = null;
+/** Per site: the item whose draft is on screen, and exactly what was filled in, so publish can't post something else. */
+const previewed: Partial<Record<Site, { folder: string; print: string }>> = {};
+
+/** Publish only the item that site's preview showed, unchanged since. */
+function checkPreviewed(site: Site, folder: string, l: Listing): void {
+  const p = previewed[site];
+  if (p?.folder !== folder) throw new Error(`The ${site} draft on screen isn't this item (or there is none). Run ${site}_preview for it first.`);
+  if (fingerprint(l, itemPhotos(folder)) !== p.print) {
+    throw new Error(`The listing or its photos changed since the preview. Run ${site}_preview again so the seller sees what will be posted.`);
+  }
+}
+
+/** Refuse to post an item a second time unless the seller asked for that. */
+function checkNotPublished(site: Site, l: Listing, again: boolean | undefined): void {
+  const s = l.sites[site];
+  if ((s?.status === "published" || s?.status === "saved") && !again) {
+    const what = s.status === "saved" ? `was sent to ${site} at ${s.at} but not confirmed live; check the seller's ads there` : `is already on ${site} (${s.url ?? "published " + s.at})`;
+    throw new Error(`"${l.title}" ${what}. Ask the seller before posting it again.`);
+  }
+}
 
 server.registerTool(
   "facebook_preview",
@@ -199,19 +226,16 @@ server.registerTool(
   },
   async ({ folder: given, again }) => {
     try {
-      previewed = null;
+      delete previewed.facebook;
       const folder = ourFolder(given);
       await needFacebook();
       const cfg = loadConfig();
       const l = readListing(folder);
-      const fb = l.sites.facebook;
-      if (fb?.status === "published" && !again) {
-        throw new Error(`"${l.title}" is already on Facebook (${fb.url ?? "published " + fb.at}). Ask the seller before posting it again.`);
-      }
+      checkNotPublished("facebook", l, again);
       const photos = itemPhotos(folder);
       const { screenshot, notes } = await previewFacebook(l, photos, { signOff: cfg.signOff, location: cfg.location });
-      previewed = { folder, print: fingerprint(l, photos) };
-      if (fb?.status !== "published") markSite(folder, l, "facebook", "previewed");
+      previewed.facebook = { folder, print: fingerprint(l, photos) };
+      if (l.sites.facebook?.status !== "published") markSite(folder, l, "facebook", "previewed");
       return { content: [text(`Draft ready, not published: "${l.title}" — €${l.price}.\n${notes.join("\n")}\nShow the seller this screenshot; call facebook_publish only if they approve.`), img(screenshot)] };
     } catch (e) {
       return fail(e);
@@ -228,15 +252,10 @@ server.registerTool(
   async ({ folder: given }) => {
     try {
       const folder = ourFolder(given);
-      if (previewed?.folder !== folder) {
-        throw new Error("The draft on screen isn't this item (or there is none). Run facebook_preview for it first.");
-      }
       const l = readListing(folder);
-      if (fingerprint(l, itemPhotos(folder)) !== previewed.print) {
-        throw new Error("The listing or its photos changed since the preview. Run facebook_preview again so the seller sees what will be posted.");
-      }
+      checkPreviewed("facebook", folder, l);
       const url = await publishFacebook(l);
-      previewed = null;
+      delete previewed.facebook;
       markSite(folder, l, "facebook", "published", url);
       return { content: [text(`Published "${l.title}" on Facebook. Browser is now at ${url}`)] };
     } catch (e) {
@@ -253,6 +272,83 @@ server.registerTool(
       await needFacebook();
       const { text: t, screenshot } = await facebookMyListings();
       return { content: [text(t.slice(0, 4000)), img(screenshot)] };
+    } catch (e) {
+      return fail(e);
+    }
+  },
+);
+
+server.registerTool(
+  "adverts_login",
+  {
+    description:
+      "Open the Adverts.ie browser window and sign in. Returns at once if already signed in. Otherwise the seller signs in on Adverts' own page " +
+      "(the password is never seen by this tool); if it returns 'pending', call it again to keep waiting.",
+  },
+  async () => {
+    try {
+      const r = await smoothLogin(advertsAuth);
+      return { content: [text(`${r.status}: ${r.message}`)] };
+    } catch (e) {
+      return fail(e);
+    }
+  },
+);
+
+server.registerTool(
+  "adverts_preview",
+  {
+    description:
+      "Fill in the Adverts.ie 'Place ad' form for one saved item (it needs an Adverts category) and stop on Adverts' own preview page, " +
+      "which says the ad has not been saved. Returns a screenshot: show it to the seller and publish only after they say yes. " +
+      "If Adverts asks for a text-message code, the seller enters it in the window, then preview again.",
+    inputSchema: {
+      folder: z.string(),
+      again: z.boolean().optional().describe("Set only if the seller wants an item that is already live on Adverts posted a second time"),
+    },
+  },
+  async ({ folder: given, again }) => {
+    try {
+      delete previewed.adverts;
+      const folder = ourFolder(given);
+      if (!(await advertsAuth.isLoggedIn(await getContext("adverts")))) throw new Error("Not signed in to Adverts.ie. Call adverts_login first.");
+      const cfg = loadConfig();
+      const l = readListing(folder);
+      checkNotPublished("adverts", l, again);
+      const photos = itemPhotos(folder);
+      const { screenshot, notes } = await previewAdverts(l, photos, { signOff: cfg.signOff, location: cfg.location, delivery: cfg.advertsDelivery });
+      previewed.adverts = { folder, print: fingerprint(l, photos) };
+      if (!l.sites.adverts || l.sites.adverts.status === "previewed") markSite(folder, l, "adverts", "previewed");
+      return {
+        content: [
+          text(`Preview ready, not saved or published: "${l.title}" — €${l.price}.\n${notes.join("\n")}\nShow the seller this screenshot; call adverts_publish only if they approve.`),
+          img(screenshot),
+        ],
+      };
+    } catch (e) {
+      return fail(e);
+    }
+  },
+);
+
+server.registerTool(
+  "adverts_publish",
+  {
+    description:
+      "Continue the ad that adverts_preview just filled in for this folder. Only after the seller has approved the screenshot. " +
+      "For now this saves the ad on Adverts and stops at Adverts' 'Choose your ad type' step: the seller picks the free option there " +
+      "and places it in the window. The item is marked 'saved', so it won't be posted twice by accident.",
+    inputSchema: { folder: z.string() },
+  },
+  async ({ folder: given }) => {
+    try {
+      const folder = ourFolder(given);
+      const l = readListing(folder);
+      checkPreviewed("adverts", folder, l);
+      delete previewed.adverts; // one approval, one attempt: a retry needs a fresh preview
+      const url = await publishAdverts(l, () => markSite(folder, l, "adverts", "saved"));
+      markSite(folder, l, "adverts", "published", url);
+      return { content: [text(`Placed "${l.title}" on Adverts.ie. Browser is now at ${url}`)] };
     } catch (e) {
       return fail(e);
     }

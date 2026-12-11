@@ -29,3 +29,14 @@ test("isInside only accepts paths under the folder", () => {
   assert.equal(isInside(path.join(os.tmpdir(), "items-other"), base), false);
   assert.equal(isInside(path.join(base, "..", "x"), base), false);
 });
+
+test("Adverts delivery options default to collection and post, and reject unknown ones", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sfp-"));
+  const f = path.join(dir, "c.json");
+  fs.writeFileSync(f, JSON.stringify({ location: "Townsville, County" }));
+  assert.deepEqual(loadConfig(f).advertsDelivery, ["collection", "post"]);
+  fs.writeFileSync(f, JSON.stringify({ location: "Townsville, County", advertsDelivery: ["collection"] }));
+  assert.deepEqual(loadConfig(f).advertsDelivery, ["collection"]);
+  fs.writeFileSync(f, JSON.stringify({ location: "Townsville, County", advertsDelivery: ["teleport"] }));
+  assert.throws(() => loadConfig(f), /advertsDelivery/);
+});

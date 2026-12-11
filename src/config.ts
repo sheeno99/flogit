@@ -4,11 +4,15 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 
+export const ADVERTS_DELIVERY = ["collection", "delivery", "post", "arranged"] as const;
+
 const ConfigSchema = z.object({
   location: z.string().min(1),
   signOff: z.array(z.string()).default([]),
   photosDir: z.string().default("~/iCloudPhotos/Photos"),
   itemsDir: z.string().default("~/Flogit"),
+  /** Adverts.ie "Shipping" boxes to tick; the rest are unticked. */
+  advertsDelivery: z.array(z.enum(ADVERTS_DELIVERY)).min(1).default(["collection", "post"]),
 });
 export type Config = z.infer<typeof ConfigSchema>;
 

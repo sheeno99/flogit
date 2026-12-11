@@ -1,0 +1,63 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { parseListing, advertsCategoryPath, advertsBrandNew, advertsPlace, sameLabel } from "../src/listing.ts";
+
+const base = { title: "IKEA Poäng armchair", description: "Comfy.", price: 40, condition: "good" };
+
+test("a listing can carry an Adverts category next to the Facebook one", () => {
+  const l = parseListing({ ...base, category: { facebook: "Furniture", adverts: "Home & Garden > Furniture > Armchairs" } });
+  assert.equal(l.category.adverts, "Home & Garden > Furniture > Armchairs");
+});
+
+test("splits an Adverts category path into the names to click", () => {
+  assert.deepEqual(advertsCategoryPath("Home & Garden > Furniture > Armchairs"), ["Home & Garden", "Furniture", "Armchairs"]);
+  assert.deepEqual(advertsCategoryPath(" Computers >  Desktops & Monitors "), ["Computers", "Desktops & Monitors"]);
+  assert.deepEqual(advertsCategoryPath("Crazy Random Stuff"), ["Crazy Random Stuff"]);
+});
+
+test("rejects an empty Adverts category or an empty step", () => {
+  assert.throws(() => advertsCategoryPath(""), /category/);
+  assert.throws(() => advertsCategoryPath("Home & Garden > > Armchairs"), /category/);
+});
+
+test("only 'new' ticks Adverts' brand-new box (Adverts has no other condition field)", () => {
+  assert.equal(advertsBrandNew("new"), true);
+  assert.equal(advertsBrandNew("like_new"), false);
+  assert.equal(advertsBrandNew("good"), false);
+  assert.equal(advertsBrandNew("fair"), false);
+});
+
+test("reads area and county from the location setting", () => {
+  assert.deepEqual(advertsPlace("Townsville, Dublin"), { area: "Townsville", county: "Dublin" });
+  assert.deepEqual(advertsPlace("Townsville, Dublin 4"), { area: "Townsville", county: "Dublin" });
+  assert.deepEqual(advertsPlace("Townsville, Co. Cork"), { area: "Townsville", county: "Cork" });
+  assert.deepEqual(advertsPlace("Townsville, County Cork"), { area: "Townsville", county: "Cork" });
+  assert.deepEqual(advertsPlace("Cork"), { area: undefined, county: "Cork" });
+});
+
+test("matches site labels regardless of case, dashes, spaces and & vs and", () => {
+  assert.equal(sameLabel("Home & Garden", "home and garden"), true);
+  assert.equal(sameLabel("Used – good", "Used - Good"), true);
+  assert.equal(sameLabel("  Dining  Tables & Chairs", "Dining Tables & Chairs"), true);
+  assert.equal(sameLabel("Furniture", "Office Furniture"), false);
+});
+
+test("location parsing tolerates 'Co.Cork' and a trailing 'Ireland'", () => {
+  assert.deepEqual(advertsPlace("Townsville, Co.Cork"), { area: "Townsville", county: "Cork" });
+  assert.deepEqual(advertsPlace("Townsville, Dublin, Ireland"), { area: "Townsville", county: "Dublin" });
+});
+
+import { pageShowsTitle } from "../src/listing.ts";
+
+test("pageShowsTitle ignores case and spacing, and checks the first 40 characters", () => {
+  assert.equal(pageShowsTitle("Ad: IKEA  Poäng armchair\n€40", "IKEA Poäng armchair"), true);
+  assert.equal(pageShowsTitle("IKEA POÄNG ARMCHAIR", "IKEA Poäng armchair"), true);
+  const long = "A very long title that the site may cut short somewhere after forty";
+  assert.equal(pageShowsTitle(`x ${long.slice(0, 45)} y`, long), true);
+  assert.equal(pageShowsTitle("Office chair", "Armchair, birch"), false);
+});
+
+test("a site can be marked saved (submitted but not confirmed live)", () => {
+  const l = parseListing({ ...base, sites: { adverts: { status: "saved", at: "x" } } });
+  assert.equal(l.sites.adverts.status, "saved");
+});

@@ -5,8 +5,8 @@ Take photos of things you want to sell, then tell Claude "list what I photograph
 | Site | Status |
 |---|---|
 | Facebook Marketplace | ✅ v0.1 |
+| Adverts.ie | ✅ preview; publish's last step (ad type) not yet checked live |
 | Vinted (vinted.ie) | planned |
-| Adverts.ie | planned |
 
 ## How it works
 - A Claude Code plugin: an MCP server (TypeScript + Playwright) plus a skill describing the workflow.
@@ -19,7 +19,7 @@ Needs Node.js 22.6+ and Google Chrome or Microsoft Edge.
 ```
 npm ci --ignore-scripts
 npm run build
-cp config.example.json config.local.json   # then edit: location, sign-off lines, folders
+cp config.example.json config.local.json   # then edit: location, sign-off lines, folders, Adverts delivery options
 ```
 Then in Claude Code:
 ```

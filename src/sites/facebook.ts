@@ -3,10 +3,9 @@
 // Changed: takes our site-neutral listing, adds the sign-off and location, and splits
 // preview from publish with the title/price check moved into publish.
 import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import type { Page } from "playwright";
 import { getPage } from "../browser.ts";
+import { clickSafely, withDiagnostics } from "./common.ts";
 import type { SiteAuth } from "../login.ts";
 import { type Listing, fullDescription, facebookCondition, pageShowsPrice } from "../listing.ts";
 
@@ -41,16 +40,6 @@ async function gotoCreate(page: Page): Promise<void> {
  * Choose an option from one of the form's comboboxes. The option list is virtualised (off-screen entries are not
  * in the DOM), so scroll until it appears, match case-insensitively, and if it really isn't there, list what is.
  */
-/** Click normally; if an invisible Facebook layer swallows the pointer, send the click event straight to the element. */
-async function clickSafely(loc: ReturnType<Page["locator"]>): Promise<void> {
-  await loc.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => {});
-  try {
-    await loc.click({ timeout: 5000 });
-  } catch {
-    await loc.dispatchEvent("click", undefined, { timeout: 5000 });
-  }
-}
-
 async function pickFromCombobox(page: Page, comboLabel: string, optionText: string): Promise<void> {
   await clickSafely(page.locator(`label[role=combobox]:has-text("${comboLabel}")`).first());
   await page.waitForTimeout(1200);
@@ -118,21 +107,7 @@ export async function previewFacebook(
   for (const p of photos) if (!fs.existsSync(p)) throw new Error(`Photo not found: ${p}`);
 
   const page = await getPage("facebook");
-  try {
-    return await fillForm(page, l, photos, opts);
-  } catch (e) {
-    // Facebook changes this form often: say what was on screen so the selectors can be fixed.
-    const shot = path.join(os.tmpdir(), `sfp-facebook-error-${Date.now()}.png`);
-    await page.screenshot({ path: shot, fullPage: true }).catch(() => {});
-    const fields = await page
-      .evaluate(() =>
-        [...document.querySelectorAll("input:not([type=hidden]):not([type=file]), textarea, [role=combobox]")]
-          .filter((el) => (el as HTMLElement).offsetParent)
-          .map((el) => ((el.closest("label") as HTMLElement | null)?.innerText || el.getAttribute("aria-label") || el.tagName).replace(/\s+/g, " ").slice(0, 40)),
-      )
-      .catch(() => []);
-    throw new Error(`${e instanceof Error ? e.message.split("\n")[0] : String(e)}\nVisible fields: ${fields.join(" | ")}\nScreenshot: ${shot}`);
-  }
+  return withDiagnostics(page, "facebook", () => fillForm(page, l, photos, opts));
 }
 
 async function fillForm(page: Page, l: Listing, photos: string[], opts: { signOff: string[]; location: string }) {
