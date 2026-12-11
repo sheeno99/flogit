@@ -62,3 +62,36 @@ test("a site can be marked handed_over (left on the site's last step for the sel
   assert.equal(l.sites.adverts.status, "handed_over");
   assert.throws(() => parseListing({ ...base, sites: { adverts: { status: "saved", at: "x" } } }));
 });
+
+import { freeAdTypeProblem } from "../src/listing.ts";
+
+const freeState = { heading: "BASIC AD", price: "0", priority: "free", button: "Confirm and post", extrasTicked: [] as string[] };
+
+test("the free Basic ad type passes the free-path guard", () => {
+  assert.equal(freeAdTypeProblem(freeState), undefined);
+  assert.equal(freeAdTypeProblem({ ...freeState, heading: "Basic Ad", button: "Confirm and Post" }), undefined);
+  assert.equal(freeAdTypeProblem({ ...freeState, price: "€0" }), undefined);
+  assert.equal(freeAdTypeProblem({ ...freeState, price: " 0.00 " }), undefined);
+});
+
+test("anything that could cost money stops the free path", () => {
+  assert.match(freeAdTypeProblem({ ...freeState, price: "4" })!, /€4/);
+  assert.match(freeAdTypeProblem({ ...freeState, price: "0.50" })!, /€0.50/);
+  assert.match(freeAdTypeProblem({ ...freeState, price: "" })!, /price/);
+  assert.match(freeAdTypeProblem({ ...freeState, heading: "PRIORITY AD" })!, /Basic/);
+  assert.match(freeAdTypeProblem({ ...freeState, priority: "priority" })!, /free/);
+  assert.match(freeAdTypeProblem({ ...freeState, button: "Next step: Payment method" })!, /payment/i);
+  assert.match(freeAdTypeProblem({ ...freeState, extrasTicked: ["auto_bump"] })!, /auto_bump/);
+});
+
+import { advertsPlaced } from "../src/listing.ts";
+
+test("recognises Adverts' 'ad placed' page and only that", () => {
+  const ok = "Congratulations! You're done, your ad is now pending and will be live shortly.\nTEST - please ignore";
+  const t = "TEST - please ignore";
+  assert.deepEqual(advertsPlaced("https://www.adverts.ie/armchairs/test-please-ignore/12345678", ok, t), { pending: true });
+  assert.deepEqual(advertsPlaced("https://www.adverts.ie/armchairs/x/12345678/", `You\u2019re done, your ad is now live. ${t}`, t), { pending: false });
+  assert.equal(advertsPlaced("https://www.adverts.ie/sell/", ok, t), undefined);
+  assert.equal(advertsPlaced("https://www.adverts.ie/armchairs/x/12345678", "Something went wrong", t), undefined);
+  assert.equal(advertsPlaced("https://www.adverts.ie/armchairs/x/12345678", ok, "Grey sofa"), undefined, "must be this item's page");
+});

@@ -77,6 +77,34 @@ export function fingerprint(l: Listing, photos: string[]): string {
   return crypto.createHash("sha256").update(JSON.stringify({ posted, photos })).digest("hex");
 }
 
+/** What Adverts' ad-type page shows once a type is picked. */
+export interface AdTypeState {
+  heading: string;
+  price: string;
+  priority: string;
+  button: string;
+  extrasTicked: string[];
+}
+
+/** Why the chosen ad type might cost money, or undefined if it is clearly the free Basic ad posted straight away. */
+export function freeAdTypeProblem(s: AdTypeState): string | undefined {
+  if (!/\bbasic\b/i.test(s.heading)) return `the selected ad type is "${s.heading}", not Basic`;
+  const price = s.price.replace(/[€\s]/g, "");
+  if (!/^0(?:\.0+)?$/.test(price)) return price ? `the Basic ad costs €${price}` : "the Basic ad shows no price";
+  if (s.priority !== "free") return `Adverts did not mark the choice as free ("${s.priority}")`;
+  if (!/^confirm and post$/i.test(s.button.trim())) return `the next button says "${s.button.trim()}", which may lead to a payment step`;
+  if (s.extrasTicked.length) return `paid extras are ticked: ${s.extrasTicked.join(", ")}`;
+  return undefined;
+}
+
+/** Adverts' page after "Confirm and post": the ad's own URL (…/<slug>/<id>) with a "you're done" banner. */
+export function advertsPlaced(url: string, pageText: string, title: string): { pending: boolean } | undefined {
+  if (!/^https:\/\/www\.adverts\.ie\/[^?#]+\/\d{5,}\/?(?:[?#].*)?$/.test(url)) return undefined;
+  if (!pageShowsTitle(pageText, title)) return undefined;
+  const m = pageText.match(/you[\u2019']re done,? your ad is now (pending|live)/i);
+  return m ? { pending: m[1].toLowerCase() === "pending" } : undefined;
+}
+
 /** True if the page text shows the title's first 40 characters, ignoring case and spacing (sites may cut long titles). */
 export function pageShowsTitle(pageText: string, title: string): boolean {
   const norm = (t: string) => t.toLowerCase().replace(/\s+/g, " ").trim();

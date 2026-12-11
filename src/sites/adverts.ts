@@ -12,6 +12,8 @@ import {
   advertsBrandNew,
   advertsPlace,
   sameLabel,
+  freeAdTypeProblem,
+  advertsPlaced,
 } from "../listing.ts";
 import type { Config } from "../config.ts";
 
@@ -191,12 +193,20 @@ async function fillForm(
   return { screenshot: await page.screenshot({ fullPage: true }), notes };
 }
 
+/** clicked: "Confirm and post" was pressed, so the ad may be live even though it couldn't be confirmed. */
+export type AdvertsPublishResult =
+  | { placed: true; pending: boolean; url: string; screenshot: Buffer }
+  | { placed: false; clicked: boolean; reason: string; url: string; screenshot: Buffer };
+
+const shot = (page: Page, fullPage = false) => page.screenshot({ fullPage }).catch(() => Buffer.alloc(0));
+
 /**
- * Take the approved preview on to Adverts' "Choose your ad type" page and stop there, after checking the page still
- * shows this listing's title and price. Nothing is saved before the ad type is chosen (checked live 2026-12-11), and
- * that page offers paid ad types, so the seller picks Basic (free) and places the ad in the window themselves.
+ * Place the ad that previewAdverts left on screen as a free Basic ad, after checking the page still shows this
+ * listing's title and price. "Next step: Choose ad type" saves nothing (checked live 2026-12-11); the ad goes live on
+ * "Confirm and post". If the free option isn't clearly there, stop on the ad-type page and hand over: never pay.
+ * `onBeforePost` runs just before that click, so any failure after it is recorded as "may be live", never "not posted".
  */
-export async function publishAdverts(l: Listing): Promise<{ url: string; screenshot: Buffer }> {
+export async function publishAdverts(l: Listing, onBeforePost: () => void): Promise<AdvertsPublishResult> {
   const page = await getPage("adverts");
   const next = page.locator("#btn-finish");
   const body = await page.innerText("body").catch(() => "");
@@ -218,7 +228,56 @@ export async function publishAdverts(l: Listing): Promise<{ url: string; screens
       checkNotBlocked(page);
       throw e;
     }
-    await page.bringToFront().catch(() => {});
-    return { url: page.url(), screenshot: await page.screenshot({ fullPage: true }) };
+    const handOver = async (reason: string, clicked = false): Promise<AdvertsPublishResult> => {
+      await page.bringToFront().catch(() => {});
+      return { placed: false, clicked, reason, url: page.url(), screenshot: await shot(page, true) };
+    };
+
+    // Paid extras (auto bump, quick sale) must stay unticked; the state check below re-reads every box.
+    await page.evaluate(() => {
+      for (const c of document.querySelectorAll<HTMLInputElement>("#ad-type-form #upgrade input[type=checkbox]")) if (c.checked) c.click();
+    });
+    const basic = page.locator("#ad-type-form #priority_standard");
+    if ((await basic.count()) === 0) return handOver("Adverts showed no Basic ad option");
+    await clickSafely(basic);
+    await page.waitForTimeout(1000);
+    const state = await page.evaluate(() => {
+      const sel = document.querySelector("#ad-type-form .priority_info_block.selected");
+      return {
+        heading: (sel?.querySelector(".heading") as HTMLElement | null)?.innerText ?? "",
+        price: sel?.querySelector(".price")?.textContent ?? "",
+        priority: (document.querySelector("#priority-selection-value") as HTMLInputElement | null)?.value ?? "",
+        button: (document.querySelector("#btn-payment-method") as HTMLElement | null)?.innerText ?? "",
+        // Any ticked box or radio anywhere on the form could be a paid option.
+        extrasTicked: [...document.querySelectorAll<HTMLInputElement>("#ad-type-form input[type=checkbox], #ad-type-form input[type=radio]")]
+          .filter((c) => c.checked)
+          .map((c) => c.name || c.id),
+      };
+    });
+    const problem = freeAdTypeProblem(state);
+    if (problem) return handOver(`Stopped before posting: ${problem}`);
+
+    // One plain click, no fallback: a second click event could post the ad twice.
+    onBeforePost();
+    try {
+      await page.locator("#btn-payment-method").click({ timeout: 10_000, noWaitAfter: true });
+    } catch (e) {
+      return handOver(`"Confirm and post" click may not have gone through (${e instanceof Error ? e.message.split("\n")[0] : e})`, true);
+    }
+    return confirmPlaced(page, l, handOver);
   });
+}
+
+/** Only report success once Adverts shows the ad's own page with its "you're done" banner (checked live 2026-12-11). */
+async function confirmPlaced(
+  page: Page,
+  l: Listing,
+  handOver: (reason: string, clicked: boolean) => Promise<AdvertsPublishResult>,
+): Promise<AdvertsPublishResult> {
+  for (let i = 0; i < 20; i++) {
+    await page.waitForTimeout(1500);
+    const placed = advertsPlaced(page.url(), await page.innerText("body").catch(() => ""), l.title);
+    if (placed) return { placed: true, pending: placed.pending, url: page.url().split(/[?#]/)[0], screenshot: await shot(page) };
+  }
+  return handOver(`Clicked "Confirm and post" but couldn't confirm the ad was placed (now at ${page.url()})`, true);
 }

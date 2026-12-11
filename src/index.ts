@@ -338,29 +338,37 @@ server.registerTool(
   "adverts_publish",
   {
     description:
-      "Take the ad that adverts_preview just filled in for this folder on to Adverts' 'Choose your ad type' page and stop there. Only after " +
-      "the seller has approved the preview. That page offers paid ad types, so the seller picks Basic (€0) and finishes in the window " +
-      "themselves; never choose a type or payment for them. The item is marked 'handed_over' so it isn't posted twice by accident.",
+      "Place the ad that adverts_preview just filled in for this folder, as a free Basic ad (€0). Only after the seller has approved the " +
+      "preview. If the free option isn't clearly there, or anything could cost money, it stops on the ad-type page and hands over with a " +
+      "screenshot instead (item marked 'handed_over', so it isn't posted twice by accident).",
     inputSchema: { folder: z.string() },
   },
   async ({ folder: given }) => {
+    let clicked = false;
     try {
       const folder = ourFolder(given);
       const l = readListing(folder);
       checkPreviewed("adverts", folder, l);
       delete previewed.adverts; // one approval, one attempt: a retry needs a fresh preview
-      const { url, screenshot } = await publishAdverts(l);
-      markSite(folder, l, "adverts", "handed_over", url);
-      return {
-        content: [
-          text(
-            `"${l.title}" is on Adverts' 'Choose your ad type' page and NOT placed yet. Ask the seller to pick BASIC AD (€0) in the Adverts ` +
-              "window and follow the steps to place it (Priority €4 and Premium €6 are paid extras: their choice). Nothing is saved until they do.",
-          ),
-          img(screenshot),
-        ],
-      };
+      // From the moment "Confirm and post" is clicked, treat the ad as possibly live, whatever happens next.
+      const r = await publishAdverts(l, () => {
+        clicked = true;
+        markSite(folder, l, "adverts", "handed_over");
+      });
+      if (r.placed) {
+        markSite(folder, l, "adverts", "published", r.url);
+        const when = r.pending ? " Adverts says it is pending a quick check and will be live shortly." : "";
+        return { content: [text(`Placed "${l.title}" on Adverts.ie as a free Basic ad: ${r.url}.${when}`), ...(r.screenshot.length ? [img(r.screenshot)] : [])] };
+      }
+      // The seller may finish it in the window, so treat it as possibly live from here on.
+      markSite(folder, l, "adverts", "handed_over", r.url);
+      const say = r.clicked
+        ? `UNCONFIRMED, MAY BE LIVE: ${r.reason}. Ask the seller to check My ads on Adverts. Do NOT post this item again.`
+        : `NOT placed: ${r.reason}. The Adverts window is left on the ad-type page. The seller can pick BASIC AD (€0) and post it ` +
+          "there themselves; never choose a paid option or enter payment details for them.";
+      return { content: [text(say), ...(r.screenshot.length ? [img(r.screenshot)] : [])] };
     } catch (e) {
+      if (clicked) return fail(new Error(`UNCONFIRMED, MAY BE LIVE: "Confirm and post" was clicked, then: ${e instanceof Error ? e.message : e}\nAsk the seller to check My ads. Do NOT post this item again.`));
       return fail(e);
     }
   },
