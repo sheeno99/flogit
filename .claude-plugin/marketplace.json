@@ -1,0 +1,6 @@
+{
+  "name": "sell-from-photos",
+  "owner": { "name": "sell-from-photos contributors" },
+  "metadata": { "description": "List secondhand items from your phone photos, straight from Claude." },
+  "plugins": [{ "name": "sell-from-photos", "source": "./", "description": "Photos to listings on Facebook Marketplace, with Adverts.ie and Vinted to come." }]
+}

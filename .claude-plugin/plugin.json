@@ -1,0 +1,7 @@
+{
+  "name": "sell-from-photos",
+  "description": "List secondhand items from your phone photos: pick photos by time or folder, draft listings, then fill in Facebook Marketplace (Adverts.ie and Vinted to come) and publish only after you approve.",
+  "version": "0.1.0",
+  "license": "MIT",
+  "keywords": ["facebook-marketplace", "vinted", "adverts.ie", "listing", "selling", "playwright"]
+}

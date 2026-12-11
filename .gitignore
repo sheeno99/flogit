@@ -1,0 +1,21 @@
+node_modules/
+dist/
+*.log
+
+# personal settings (location, sign-off line, folders)
+config.local.json
+.env*
+
+# never commit photos, item folders or browser profiles (they hold live logins)
+items/
+profiles/
+*profile/
+*.jpg
+*.jpeg
+*.heic
+*.png
+!docs/**/*.png
+
+desktop.ini
+Thumbs.db
+.DS_Store
