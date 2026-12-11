@@ -31,7 +31,7 @@ function ourFolder(folder: string): string {
   return path.resolve(folder);
 }
 
-function markSite(folder: string, l: Listing, site: string, status: "previewed" | "saved" | "published", url?: string) {
+function markSite(folder: string, l: Listing, site: string, status: "previewed" | "handed_over" | "published", url?: string) {
   writeListing(folder, { ...l, sites: { ...l.sites, [site]: { status, url, at: new Date().toISOString() } } });
 }
 
@@ -207,8 +207,11 @@ function checkPreviewed(site: Site, folder: string, l: Listing): void {
 /** Refuse to post an item a second time unless the seller asked for that. */
 function checkNotPublished(site: Site, l: Listing, again: boolean | undefined): void {
   const s = l.sites[site];
-  if ((s?.status === "published" || s?.status === "saved") && !again) {
-    const what = s.status === "saved" ? `was sent to ${site} at ${s.at} but not confirmed live; check the seller's ads there` : `is already on ${site} (${s.url ?? "published " + s.at})`;
+  if ((s?.status === "published" || s?.status === "handed_over") && !again) {
+    const what =
+      s.status === "handed_over"
+        ? `was left on ${site}'s last step for the seller at ${s.at} and may be live; check the seller's ads there`
+        : `is already on ${site} (${s.url ?? "published " + s.at})`;
     throw new Error(`"${l.title}" ${what}. Ask the seller before posting it again.`);
   }
 }
@@ -335,9 +338,9 @@ server.registerTool(
   "adverts_publish",
   {
     description:
-      "Continue the ad that adverts_preview just filled in for this folder. Only after the seller has approved the screenshot. " +
-      "For now this saves the ad on Adverts and stops at Adverts' 'Choose your ad type' step: the seller picks the free option there " +
-      "and places it in the window. The item is marked 'saved', so it won't be posted twice by accident.",
+      "Take the ad that adverts_preview just filled in for this folder on to Adverts' 'Choose your ad type' page and stop there. Only after " +
+      "the seller has approved the preview. That page offers paid ad types, so the seller picks Basic (€0) and finishes in the window " +
+      "themselves; never choose a type or payment for them. The item is marked 'handed_over' so it isn't posted twice by accident.",
     inputSchema: { folder: z.string() },
   },
   async ({ folder: given }) => {
@@ -346,9 +349,17 @@ server.registerTool(
       const l = readListing(folder);
       checkPreviewed("adverts", folder, l);
       delete previewed.adverts; // one approval, one attempt: a retry needs a fresh preview
-      const url = await publishAdverts(l, () => markSite(folder, l, "adverts", "saved"));
-      markSite(folder, l, "adverts", "published", url);
-      return { content: [text(`Placed "${l.title}" on Adverts.ie. Browser is now at ${url}`)] };
+      const { url, screenshot } = await publishAdverts(l);
+      markSite(folder, l, "adverts", "handed_over", url);
+      return {
+        content: [
+          text(
+            `"${l.title}" is on Adverts' 'Choose your ad type' page and NOT placed yet. Ask the seller to pick BASIC AD (€0) in the Adverts ` +
+              "window and follow the steps to place it (Priority €4 and Premium €6 are paid extras: their choice). Nothing is saved until they do.",
+          ),
+          img(screenshot),
+        ],
+      };
     } catch (e) {
       return fail(e);
     }

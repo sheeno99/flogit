@@ -5,7 +5,7 @@ Take photos of things you want to sell, then tell Claude "list what I photograph
 | Site | Status |
 |---|---|
 | Facebook Marketplace | ✅ v0.1 |
-| Adverts.ie | ✅ preview; publish's last step (ad type) not yet checked live |
+| Adverts.ie | ✅ v0.1: fills the form; you choose the free ad type and place it in the window |
 | Vinted (vinted.ie) | planned |
 
 ## How it works

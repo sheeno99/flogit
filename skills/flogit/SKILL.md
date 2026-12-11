@@ -36,7 +36,7 @@ Don't batch approvals unless the seller explicitly says "publish them all". If F
 ## 5. Post to Adverts.ie
 `adverts_login` first, as for Facebook. Then, one item at a time:
 1. `adverts_preview`: it fills the form and stops on Adverts' own preview page ("Your ad has not been saved yet"). Show the seller the screenshot and notes.
-2. Only after they say yes for that item: `adverts_publish`.
+2. Only after they say yes for that item: `adverts_publish`. It takes the ad on to Adverts' "Choose your ad type" page and stops: ask the seller to pick **Basic ad (€0)** in the Adverts window and click through to place it. Priority (€4) and Premium (€6) are paid: never choose for them. Nothing is saved on Adverts until they finish there.
 If Adverts asks for a text-message code, ask the seller to click "Send code" in the Adverts window and type the code there, then preview again. Never choose a paid option (featured ads, DoneDeal auto-listing) for the seller; they can add those on the site themselves.
 
 If a site says an item is already live, ask the seller before passing `again: true`.

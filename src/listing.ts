@@ -7,8 +7,8 @@ export const CONDITIONS = ["new", "like_new", "good", "fair"] as const;
 export type Condition = (typeof CONDITIONS)[number];
 
 const SiteState = z.object({
-  /** saved: the site accepted the ad but this tool could not confirm it went live; check before posting again. */
-  status: z.enum(["previewed", "saved", "published"]),
+  /** handed_over: left on the site's last step for the seller to finish there; may or may not be live. */
+  status: z.enum(["previewed", "handed_over", "published"]),
   url: z.string().optional(),
   at: z.string(),
 });

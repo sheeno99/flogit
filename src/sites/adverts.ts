@@ -192,11 +192,11 @@ async function fillForm(
 }
 
 /**
- * Place the ad that previewAdverts left on screen, after checking the page still shows this listing's title and
- * price. The draft only lives in the open browser, so this must follow a preview in the same run. `onSaved` runs as
- * soon as Adverts has the ad, so a failure after that point is never mistaken for "nothing was posted".
+ * Take the approved preview on to Adverts' "Choose your ad type" page and stop there, after checking the page still
+ * shows this listing's title and price. Nothing is saved before the ad type is chosen (checked live 2026-12-11), and
+ * that page offers paid ad types, so the seller picks Basic (free) and places the ad in the window themselves.
  */
-export async function publishAdverts(l: Listing, onSaved: () => void): Promise<string> {
+export async function publishAdverts(l: Listing): Promise<{ url: string; screenshot: Buffer }> {
   const page = await getPage("adverts");
   const next = page.locator("#btn-finish");
   const body = await page.innerText("body").catch(() => "");
@@ -207,19 +207,18 @@ export async function publishAdverts(l: Listing, onSaved: () => void): Promise<s
   if (!pageShowsTitle(body, l.title)) missing.push("title");
   if (!pageShowsPrice(body, l.price)) missing.push("price");
   if (missing.length) {
-    throw new Error(`Not placing the ad: the page on screen doesn't show this item's ${missing.join(" or ")}. Nothing was posted. Preview it again.`);
+    throw new Error(`Not continuing: the page on screen doesn't show this item's ${missing.join(" or ")}. Nothing was posted. Preview it again.`);
   }
   return withDiagnostics(page, "adverts", async () => {
     await clickSafely(next);
-    onSaved();
     await page.waitForLoadState("domcontentloaded");
-    await page.waitForTimeout(3000);
-    checkNotBlocked(page);
-    return finishAdType(page, l);
+    try {
+      await page.locator("#ad-type-form").waitFor({ timeout: 20_000 });
+    } catch (e) {
+      checkNotBlocked(page);
+      throw e;
+    }
+    await page.bringToFront().catch(() => {});
+    return { url: page.url(), screenshot: await page.screenshot({ fullPage: true }) };
   });
-}
-
-/** Steps after "Next step: Choose ad type". Filled in once that page has been seen live. */
-async function finishAdType(page: Page, _l: Listing): Promise<string> {
-  throw new Error(`Saved the ad and reached ${page.url()}, but this tool doesn't handle the ad-type step yet. Finish it in the Adverts window.`);
 }

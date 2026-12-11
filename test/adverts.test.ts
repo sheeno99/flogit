@@ -57,7 +57,8 @@ test("pageShowsTitle ignores case and spacing, and checks the first 40 character
   assert.equal(pageShowsTitle("Office chair", "Armchair, birch"), false);
 });
 
-test("a site can be marked saved (submitted but not confirmed live)", () => {
-  const l = parseListing({ ...base, sites: { adverts: { status: "saved", at: "x" } } });
-  assert.equal(l.sites.adverts.status, "saved");
+test("a site can be marked handed_over (left on the site's last step for the seller to finish)", () => {
+  const l = parseListing({ ...base, sites: { adverts: { status: "handed_over", at: "x" } } });
+  assert.equal(l.sites.adverts.status, "handed_over");
+  assert.throws(() => parseListing({ ...base, sites: { adverts: { status: "saved", at: "x" } } }));
 });
