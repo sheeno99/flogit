@@ -1,9 +1,9 @@
 ---
-name: sell-from-photos
+name: flogit
 description: Turn the seller's phone photos into secondhand listings and post them to Facebook Marketplace. Use when they say things like "list what I photographed today", "sell the stuff in the last hour's photos", or "list the photos in this folder".
 ---
 
-# Sell from photos
+# Flogit: sell from photos
 
 Photos → items → listings → seller approves → post. Nothing is published until the seller has seen the filled-in form and said yes.
 

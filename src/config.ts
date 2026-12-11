@@ -8,7 +8,7 @@ const ConfigSchema = z.object({
   location: z.string().min(1),
   signOff: z.array(z.string()).default([]),
   photosDir: z.string().default("~/iCloudPhotos/Photos"),
-  itemsDir: z.string().default("~/SellFromPhotos"),
+  itemsDir: z.string().default("~/Flogit"),
 });
 export type Config = z.infer<typeof ConfigSchema>;
 
@@ -23,7 +23,7 @@ export function isInside(child: string, parent: string): boolean {
 /** Repo root: one level up from src/ or dist/. */
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-export function loadConfig(file = process.env.SFP_CONFIG || path.join(ROOT, "config.local.json")): Config {
+export function loadConfig(file = process.env.FLOGIT_CONFIG || path.join(ROOT, "config.local.json")): Config {
   if (!fs.existsSync(file)) {
     throw new Error(`No settings file at ${file}. Copy config.example.json to config.local.json and fill it in.`);
   }

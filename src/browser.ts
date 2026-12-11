@@ -12,11 +12,11 @@ export type Site = "facebook" | "adverts" | "vinted";
  * Each site gets its own browser profile, outside the repo, so its login lives there and never in
  * your everyday Chrome or in git. You sign in once per site; the session persists across restarts.
  */
-const ROOT = process.env.SFP_PROFILES_DIR || path.join(os.homedir(), ".sell-from-photos", "profiles");
+const ROOT = process.env.FLOGIT_PROFILES_DIR || path.join(os.homedir(), ".flogit", "profiles");
 export const profileDir = (site: Site) => path.join(ROOT, site);
 
 // Optional: pin an installed browser ("chrome" | "msedge"); otherwise try Chrome, Edge, then bundled Chromium.
-const CHANNEL = process.env.SFP_BROWSER_CHANNEL;
+const CHANNEL = process.env.FLOGIT_BROWSER_CHANNEL;
 
 const contexts = new Map<Site, BrowserContext>();
 
@@ -56,7 +56,7 @@ export async function getContext(site: Site): Promise<BrowserContext> {
   }
   throw new Error(
     `Could not launch a browser (tried: ${order.map((c) => c ?? "bundled Chromium").join(", ")}). ` +
-      `Install Google Chrome, or set SFP_BROWSER_CHANNEL=msedge. Last error: ${String(lastErr)}`,
+      `Install Google Chrome, or set FLOGIT_BROWSER_CHANNEL=msedge. Last error: ${String(lastErr)}`,
   );
 }
 

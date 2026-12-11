@@ -13,7 +13,7 @@ import { smoothLogin } from "./login.ts";
 import { facebookAuth, previewFacebook, publishFacebook, facebookMyListings } from "./sites/facebook.ts";
 import { searchComps } from "./sites/facebook-comps.ts";
 
-const server = new McpServer({ name: "sell-from-photos", version: "0.1.0" });
+const server = new McpServer({ name: "flogit", version: "0.1.0" });
 
 const text = (s: string) => ({ type: "text" as const, text: s });
 const img = (b: Buffer) => ({ type: "image" as const, data: b.toString("base64"), mimeType: "image/png" });
@@ -267,4 +267,4 @@ for (const sig of ["SIGINT", "SIGTERM"] as const) {
 }
 
 await server.connect(new StdioServerTransport());
-console.error("sell-from-photos running on stdio");
+console.error("flogit running on stdio");

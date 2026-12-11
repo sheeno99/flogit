@@ -1,4 +1,4 @@
-# sell-from-photos
+# flogit
 
 Take photos of things you want to sell, then tell Claude "list what I photographed in the last hour". It picks the photos, groups them into items, drafts each listing, fills in the marketplace form and **publishes only after you've seen it and said yes**.
 
@@ -11,8 +11,8 @@ Take photos of things you want to sell, then tell Claude "list what I photograph
 ## How it works
 - A Claude Code plugin: an MCP server (TypeScript + Playwright) plus a skill describing the workflow.
 - Photos come from your iCloud Photos folder (by time taken) or any folder you name. They're copied as upright JPEGs with EXIF/GPS removed; originals are never changed.
-- Each site gets its own browser profile in `~/.sell-from-photos/profiles/`. You sign in yourself, once, on the site's own page. The tool never sees your password.
-- Each item is a folder (`~/SellFromPhotos/batch-…/01-armchair/`) with its photos and a `listing.json`.
+- Each site gets its own browser profile in `~/.flogit/profiles/`. You sign in yourself, once, on the site's own page. The tool never sees your password.
+- Each item is a folder (`~/Flogit/batch-…/01-armchair/`) with its photos and a `listing.json`.
 
 ## Setup
 Needs Node.js 22.6+ and Google Chrome or Microsoft Edge.
@@ -24,7 +24,7 @@ cp config.example.json config.local.json   # then edit: location, sign-off lines
 Then in Claude Code:
 ```
 /plugin marketplace add <path to this folder>
-/plugin install sell-from-photos@sell-from-photos
+/plugin install flogit@flogit
 ```
 
 `config.local.json`, photos, item folders and browser profiles are all gitignored.

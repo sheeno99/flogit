@@ -1,4 +1,4 @@
-# sell-from-photos: project notes
+# flogit: project notes
 
 - Source is TypeScript run natively by Node (type stripping) for tests and compiled by `tsc` to `dist/`. Relative imports use `.ts`; tsc rewrites them. Use only erasable TS syntax (no enums, namespaces or parameter properties).
 - Add packages with `ba <pkg> --ignore-scripts` (refuses versions under 72 hours old and holds dependencies to the same rule via npm --before). If it says BLOCKED, stop and ask.
