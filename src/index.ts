@@ -13,6 +13,7 @@ import { smoothLogin } from "./login.ts";
 import { facebookAuth, previewFacebook, publishFacebook, facebookMyListings } from "./sites/facebook.ts";
 import { searchComps } from "./sites/facebook-comps.ts";
 import { advertsAuth, previewAdverts, publishAdverts } from "./sites/adverts.ts";
+import { vintedAuth, previewVinted, publishVinted } from "./sites/vinted.ts";
 
 const server = new McpServer({ name: "flogit", version: "0.1.0" });
 
@@ -31,7 +32,9 @@ function ourFolder(folder: string): string {
   return path.resolve(folder);
 }
 
-function markSite(folder: string, l: Listing, site: string, status: "previewed" | "handed_over" | "published", url?: string) {
+/** Re-reads listing.json so a status written meanwhile (another site's publish, or save_listing) isn't lost. */
+function markSite(folder: string, _l: Listing, site: string, status: "previewed" | "handed_over" | "published", url?: string) {
+  const l = readListing(folder);
   writeListing(folder, { ...l, sites: { ...l.sites, [site]: { status, url, at: new Date().toISOString() } } });
 }
 
@@ -110,12 +113,17 @@ server.registerTool(
         .string()
         .optional()
         .describe('Adverts.ie category path, names joined by " > " down to the most specific level, e.g. "Home & Garden > Furniture > Armchairs"'),
+      vinted_category: z
+        .string()
+        .optional()
+        .describe('Vinted catalogue path, names joined by " > " down to the last level, e.g. "Women > Clothing > Outerwear > Coats > Parkas"'),
       brand: z.string().optional(),
-      size: z.string().optional(),
-      colours: z.array(z.string()).optional(),
+      size: z.string().optional().describe('As Vinted labels it, e.g. "M", "UK 10", "EU 38" (Vinted needs one for clothes and shoes)'),
+      colours: z.array(z.string()).optional().describe("Vinted takes at most two, named as Vinted does, e.g. Black, Navy, Light blue"),
+      parcel: z.string().optional().describe('Vinted parcel size as its form names it, e.g. "Small", "Medium", "10 kg"; leave out for Vinted\'s recommendation'),
     },
   },
-  async ({ folder: given, facebook_category, adverts_category, ...fields }) => {
+  async ({ folder: given, facebook_category, adverts_category, vinted_category, ...fields }) => {
     try {
       const cfg = loadConfig();
       const folder = ourFolder(given);
@@ -127,6 +135,7 @@ server.registerTool(
           ...old?.category,
           ...(facebook_category ? { facebook: facebook_category } : {}),
           ...(adverts_category ? { adverts: adverts_category } : {}),
+          ...(vinted_category ? { vinted: vinted_category } : {}),
         },
         sites: old?.sites ?? {},
       });
@@ -369,6 +378,92 @@ server.registerTool(
       return { content: [text(say), ...(r.screenshot.length ? [img(r.screenshot)] : [])] };
     } catch (e) {
       if (clicked) return fail(new Error(`UNCONFIRMED, MAY BE LIVE: "Confirm and post" was clicked, then: ${e instanceof Error ? e.message : e}\nAsk the seller to check My ads. Do NOT post this item again.`));
+      return fail(e);
+    }
+  },
+);
+
+server.registerTool(
+  "vinted_login",
+  {
+    description:
+      "Open the Vinted browser window and sign in. Returns at once if already signed in. Otherwise the seller signs in on Vinted's own page " +
+      "(the password is never seen by this tool), including any captcha; if it returns 'pending', call it again to keep waiting.",
+  },
+  async () => {
+    try {
+      const r = await smoothLogin(vintedAuth);
+      return { content: [text(`${r.status}: ${r.message}`)] };
+    } catch (e) {
+      return fail(e);
+    }
+  },
+);
+
+server.registerTool(
+  "vinted_preview",
+  {
+    description:
+      "Fill in Vinted's new-listing form for one saved item (it needs a Vinted category, and a size for clothes and shoes) and stop before " +
+      "'Upload'. Nothing is saved. Returns a screenshot and the values filled: show them to the seller and publish only after they say yes. " +
+      "If Vinted shows a captcha, the seller completes it in the window, then preview again.",
+    inputSchema: {
+      folder: z.string(),
+      again: z.boolean().optional().describe("Set only if the seller wants an item that is already live on Vinted posted a second time"),
+    },
+  },
+  async ({ folder: given, again }) => {
+    try {
+      delete previewed.vinted;
+      const folder = ourFolder(given);
+      if (!(await vintedAuth.isLoggedIn(await getContext("vinted")))) throw new Error("Not signed in to Vinted. Call vinted_login first.");
+      const cfg = loadConfig();
+      const l = readListing(folder);
+      checkNotPublished("vinted", l, again);
+      const photos = itemPhotos(folder);
+      const { screenshot, notes } = await previewVinted(l, photos, { signOff: cfg.signOff });
+      previewed.vinted = { folder, print: fingerprint(l, photos) };
+      if (!l.sites.vinted || l.sites.vinted.status === "previewed") markSite(folder, l, "vinted", "previewed");
+      return {
+        content: [
+          text(`Form filled, not uploaded: "${l.title}" — €${l.price}.\n${notes.join("\n")}\nShow the seller this screenshot; call vinted_publish only if they approve.`),
+          img(screenshot),
+        ],
+      };
+    } catch (e) {
+      return fail(e);
+    }
+  },
+);
+
+server.registerTool(
+  "vinted_publish",
+  {
+    description:
+      "Upload the listing that vinted_preview just filled in for this folder. Only after the seller has approved the preview. Never buys " +
+      "bumps or promotions. Reports success only once the new item's page shows the title; otherwise it says the item MAY be live.",
+    inputSchema: { folder: z.string() },
+  },
+  async ({ folder: given }) => {
+    let clicked = false;
+    try {
+      const folder = ourFolder(given);
+      const l = readListing(folder);
+      checkPreviewed("vinted", folder, l);
+      delete previewed.vinted; // one approval, one attempt: a retry needs a fresh preview
+      const r = await publishVinted(l, () => {
+        markSite(folder, l, "vinted", "handed_over"); // if this write fails, nothing is clicked
+        clicked = true;
+      });
+      if (r.placed) {
+        markSite(folder, l, "vinted", "published", r.url);
+        return { content: [text(`Listed "${l.title}" on Vinted: ${r.url}`), ...(r.screenshot.length ? [img(r.screenshot)] : [])] };
+      }
+      markSite(folder, l, "vinted", "handed_over", r.url);
+      const say = `UNCONFIRMED, MAY BE LIVE: ${r.reason}. Ask the seller to check their Vinted wardrobe. Do NOT post this item again.`;
+      return { content: [text(say), ...(r.screenshot.length ? [img(r.screenshot)] : [])] };
+    } catch (e) {
+      if (clicked) return fail(new Error(`UNCONFIRMED, MAY BE LIVE: "Upload" was clicked, then: ${e instanceof Error ? e.message : e}\nAsk the seller to check their Vinted wardrobe. Do NOT post this item again.`));
       return fail(e);
     }
   },

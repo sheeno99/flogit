@@ -24,11 +24,15 @@ export const ListingSchema = z.object({
       facebook: z.string().optional(),
       /** Adverts.ie category path as shown on its site, e.g. "Home & Garden > Furniture > Armchairs". */
       adverts: z.string().optional(),
+      /** Vinted catalogue path as shown on its site, e.g. "Women > Clothing > Outerwear > Coats". */
+      vinted: z.string().optional(),
     })
     .default({}),
   brand: z.string().optional(),
   size: z.string().optional(),
   colours: z.array(z.string()).optional(),
+  /** Vinted parcel size as its form names it ("Small", "Medium", "10 kg"…); Vinted's recommended one if unset. */
+  parcel: z.string().trim().min(1).optional(),
   sites: z.record(z.string(), SiteState).default({}),
 });
 export type Listing = z.infer<typeof ListingSchema>;
@@ -54,11 +58,76 @@ const normLabel = (t: string) =>
   t.toLowerCase().replace(/[\u2013\u2014]/g, "-").replace(/&/g, "and").replace(/\s+/g, " ").trim();
 export const sameLabel = (a: string, b: string) => normLabel(a) === normLabel(b);
 
-/** "Home & Garden > Furniture > Armchairs" -> the category names to click, top level first. */
-export function advertsCategoryPath(category: string): string[] {
+function categoryPath(site: string, example: string, category: string): string[] {
   const parts = category.split(">").map((p) => p.trim());
-  if (parts.some((p) => !p)) throw new Error(`Bad Adverts category "${category}": use names joined by " > ", e.g. "Home & Garden > Furniture > Armchairs".`);
+  if (parts.some((p) => !p)) throw new Error(`Bad ${site} category "${category}": use names joined by " > ", e.g. "${example}".`);
   return parts;
+}
+
+/** "Home & Garden > Furniture > Armchairs" -> the category names to click, top level first. */
+export const advertsCategoryPath = (category: string) => categoryPath("Adverts", "Home & Garden > Furniture > Armchairs", category);
+export const vintedCategoryPath = (category: string) => categoryPath("Vinted", "Women > Clothing > Outerwear > Coats", category);
+
+const VINTED_CONDITION: Record<Condition, string> = {
+  new: "New with tags",
+  like_new: "Very good",
+  good: "Good",
+  fair: "Satisfactory",
+};
+export const vintedCondition = (c: Condition) => VINTED_CONDITION[c];
+
+/** Vinted lets a listing have at most two colours. */
+export function vintedColours(l: Listing): string[] {
+  const c = l.colours ?? [];
+  if (c.length > 2) throw new Error(`Vinted takes at most two colours; this listing has ${c.length} (${c.join(", ")}). Save it with two.`);
+  return c;
+}
+
+/** "Recommended Medium For items that'd fit in a shoebox…" -> "Medium". */
+export const vintedParcelLabel = (optionText: string) =>
+  optionText.replace(/\s+/g, " ").replace(/^recommended\s*/i, "").split(/\s+for items\b/i)[0].trim();
+
+/** The new item's id from the JSON Vinted answers the Upload click with ({ item: { id } }). */
+export function vintedItemId(body: unknown): number | undefined {
+  const id = Number((body as { item?: { id?: unknown } } | null)?.item?.id);
+  return Number.isSafeInteger(id) && id > 0 ? id : undefined;
+}
+
+/** Vinted gives anonymous visitors an access token too; a signed-in one names the user (sub). */
+export function vintedLoggedIn(accessToken: string | undefined): boolean {
+  try {
+    const claims = JSON.parse(Buffer.from(accessToken!.split(".")[1], "base64url").toString());
+    const fresh = typeof claims.exp !== "number" || claims.exp * 1000 > Date.now();
+    return /^\d+$/.test(String(claims.sub ?? "")) && claims.scope !== "public" && fresh;
+  } catch {
+    return false;
+  }
+}
+
+/** A listed item's own page: https://www.vinted.ie/items/<id>-<slug>. */
+export const vintedItemUrl = (url: string) => /^https:\/\/www\.vinted\.ie\/items\/\d+-[^/?#]+\/?(?:[?#].*)?$/.test(url);
+export const vintedItemIdFromUrl = (url: string) => (vintedItemUrl(url) ? Number(url.match(/\/items\/(\d+)-/)![1]) : undefined);
+
+/** Vinted's successful reply to "Upload": a POST to its item-creation API (not drafts, favourites or other item actions). */
+export const vintedUploadReply = (method: string, status: number, url: string) =>
+  method === "POST" && status >= 200 && status < 300 && /^https:\/\/www\.vinted\.ie\/api\/v2\/(?:item_upload\/)?items\/?(?:\?.*)?$/.test(url);
+
+/** The form's field values as read from the page; undefined for a field this category doesn't have. */
+export type VintedForm = { title: string; price: string } & Partial<Record<"category" | "condition" | "brand" | "size" | "color", string>>;
+
+/** What on the form differs from the listing. Empty means it matches. */
+export function vintedFormProblems(f: VintedForm, l: Listing): string[] {
+  const p: string[] = [];
+  const list = (v: string | undefined) => (v ?? "").split(",").map((c) => c.trim()).filter(Boolean);
+  if (f.title.trim() !== l.title.trim()) p.push(`title is "${f.title}"`);
+  if (!pageShowsPrice(f.price, l.price)) p.push(`price is "${f.price}"`);
+  if (!sameLabel(f.category ?? "", vintedCategoryPath(l.category.vinted ?? "-").at(-1)!)) p.push(`category is "${f.category ?? ""}"`);
+  if (f.condition !== undefined && !sameLabel(f.condition, vintedCondition(l.condition))) p.push(`condition is "${f.condition}"`);
+  if (f.size !== undefined && l.size && !sameLabel(f.size, l.size)) p.push(`size is "${f.size}"`);
+  if (f.brand !== undefined && l.brand && !sameLabel(f.brand, l.brand)) p.push(`brand is "${f.brand}"`);
+  const colours = list(f.color);
+  if ((l.colours ?? []).some((c) => !colours.some((v) => sameLabel(v, c)))) p.push(`colours are "${f.color ?? ""}"`);
+  return p;
 }
 
 /** Adverts has no condition list, only a "Brand new item, unused with original packing" box. */

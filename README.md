@@ -6,7 +6,7 @@ Take photos of things you want to sell, then tell Claude "list what I photograph
 |---|---|
 | Facebook Marketplace | ✅ v0.1 |
 | Adverts.ie | ✅ v0.1 (free Basic ads) |
-| Vinted (vinted.ie) | planned |
+| Vinted (vinted.ie) | ✅ v0.1 |
 
 ## How it works
 - A Claude Code plugin: an MCP server (TypeScript + Playwright) plus a skill describing the workflow.
@@ -36,6 +36,6 @@ npm run build   # compile to dist/
 ```
 
 ## Credits
-The Facebook browser automation, login flow and price comparison are adapted from [marketplace-lister-mcp](https://github.com/noobsplzwin/marketplace-lister-mcp) by Leo Zheng (MIT); see `NOTICE`. Ideas also came from [facebook-marketplace-bot](https://github.com/GeorgiKeranov/facebook-marketplace-bot), [vinted-refresh](https://github.com/gianfrancodemarco/vinted-refresh), [revinted](https://github.com/gniax/revinted) and [Adverts-API](https://github.com/johnflan/Adverts-API).
+The Facebook browser automation, login flow and price comparison are adapted from [marketplace-lister-mcp](https://github.com/noobsplzwin/marketplace-lister-mcp) by Leo Zheng (MIT); see `NOTICE`. Ideas also came from [facebook-marketplace-bot](https://github.com/GeorgiKeranov/facebook-marketplace-bot), [vinted-refresh](https://github.com/gianfrancodemarco/vinted-refresh), [revinted](https://github.com/gniax/revinted) (MIT; the Vinted adapter follows its approach of driving the form by `data-testid`, no code copied) and [Adverts-API](https://github.com/johnflan/Adverts-API).
 
 Automating listings may be against a marketplace's terms of use. This tool posts one item at a time with your approval; use it at your own risk.
