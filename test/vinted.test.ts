@@ -12,6 +12,7 @@ import {
   vintedItemIdFromUrl,
   vintedUploadReply,
   vintedFormProblems,
+  vintedNewItem,
 } from "../src/listing.ts";
 
 const base = { title: "Zara wool coat", description: "Warm.", price: 25, condition: "good" };
@@ -83,6 +84,9 @@ test("reads the item id from an item page link", () => {
 
 test("only a successful POST to Vinted's item API counts as the upload reply", () => {
   assert.equal(vintedUploadReply("POST", 200, "https://www.vinted.ie/api/v2/item_upload/items"), true);
+  // Seen live 2026-12-12: the upload goes to core.vinted.ie.
+  assert.equal(vintedUploadReply("POST", 200, "https://core.vinted.ie/api/v2/item_upload/items"), true);
+  assert.equal(vintedUploadReply("POST", 200, "https://core.vinted.ie.evil.example/api/v2/items"), false);
   assert.equal(vintedUploadReply("POST", 201, "https://www.vinted.ie/api/v2/items"), true);
   assert.equal(vintedUploadReply("POST", 422, "https://www.vinted.ie/api/v2/item_upload/items"), false);
   assert.equal(vintedUploadReply("GET", 200, "https://www.vinted.ie/api/v2/items"), false);
@@ -105,4 +109,18 @@ test("compares the form on screen with the listing", () => {
   // Fields the category doesn't have are absent (undefined), not wrong.
   const vase = parseListing({ ...base, title: "Vase", category: { vinted: "Home > Home accessories > Vases" } });
   assert.deepEqual(vintedFormProblems({ title: "Vase", price: "€25.00", category: "Vases", condition: "Good", brand: "List without brand", color: "White" }, vase), []);
+});
+
+test("finds the new item in the wardrobe: not there before the click, same title", () => {
+  const before = [111, 222];
+  const items = [
+    { id: 333, title: "TEST - please ignore" },
+    { id: 222, title: "TEST - please ignore" },
+    { id: 111, title: "Other" },
+  ];
+  assert.equal(vintedNewItem(before, items, "TEST - please ignore"), 333);
+  assert.equal(vintedNewItem([111, 222, 333], items, "TEST - please ignore"), undefined);
+  assert.equal(vintedNewItem(before, [{ id: 444, title: "Something else" }], "TEST - please ignore"), undefined);
+  // Two new ones with this title: can't tell which, so no answer.
+  assert.equal(vintedNewItem([], [{ id: 1, title: "A coat" }, { id: 2, title: "A coat" }], "A coat"), undefined);
 });

@@ -110,7 +110,13 @@ export const vintedItemIdFromUrl = (url: string) => (vintedItemUrl(url) ? Number
 
 /** Vinted's successful reply to "Upload": a POST to its item-creation API (not drafts, favourites or other item actions). */
 export const vintedUploadReply = (method: string, status: number, url: string) =>
-  method === "POST" && status >= 200 && status < 300 && /^https:\/\/www\.vinted\.ie\/api\/v2\/(?:item_upload\/)?items\/?(?:\?.*)?$/.test(url);
+  method === "POST" && status >= 200 && status < 300 && /^https:\/\/(?:www|core)\.vinted\.ie\/api\/v2\/(?:item_upload\/)?items\/?(?:\?.*)?$/.test(url);
+
+/** The one item in the seller's wardrobe that wasn't there before the click and has this title (else undefined). */
+export function vintedNewItem(before: number[], items: { id: number; title: string }[], title: string): number | undefined {
+  const fresh = items.filter((i) => !before.includes(i.id) && i.title.trim() === title.trim());
+  return fresh.length === 1 ? fresh[0].id : undefined;
+}
 
 /** The form's field values as read from the page; undefined for a field this category doesn't have. */
 export type VintedForm = { title: string; price: string } & Partial<Record<"category" | "condition" | "brand" | "size" | "color", string>>;
