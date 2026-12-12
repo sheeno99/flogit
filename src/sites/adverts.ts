@@ -14,6 +14,8 @@ import {
   sameLabel,
   freeAdTypeProblem,
   advertsPlaced,
+  advertsDetailValue,
+  advertsFieldName,
 } from "../listing.ts";
 import type { Config } from "../config.ts";
 
@@ -107,6 +109,37 @@ async function setPlace(page: Page, location: string): Promise<string> {
   return `Location set to ${chosen}, ${county}.`;
 }
 
+/**
+ * Fill the category's own dropdowns (a laptop has Make, Memory, Processor…) from listing.advertsDetails, Make from the brand.
+ * Returns notes, plus one line per dropdown left empty with its options, so the listing can be completed and previewed again.
+ */
+async function setDetails(page: Page, l: Listing): Promise<{ notes: string[]; unset: string[] }> {
+  // The form holds hidden dropdowns for every category: only visible ones count. Indexes follow the same filter below.
+  const selects = page.locator("#advert-form select:not(#county):not(#area)").filter({ visible: true });
+  const fields: { label: string; value: string; options: string[] }[] = await selects.evaluateAll((ss) =>
+    (ss as HTMLSelectElement[]).map((s) => ({
+      label: (s.labels?.[0]?.innerText ?? s.name ?? s.id).trim(),
+      value: s.value,
+      options: [...s.options].filter((o) => o.value).map((o) => (o.textContent ?? "").trim()),
+    })),
+  );
+  const notes: string[] = [];
+  const unset: string[] = [];
+  for (const [i, f] of fields.entries()) {
+    const name = advertsFieldName(f.label);
+    const want = advertsDetailValue(f.label, l.advertsDetails, l.brand);
+    const match = want ? f.options.find((o) => sameLabel(o, want)) : undefined;
+    if (match) {
+      await selects.nth(i).selectOption({ label: match });
+      notes.push(`${name}: ${match}`);
+    } else if (want || !f.value) {
+      // Only report what is still empty (or what we couldn't set); a value Adverts preset is left alone.
+      unset.push(`${name}${want ? ` ("${want}" isn't an option)` : ""}: ${f.options.join(" | ")}`);
+    }
+  }
+  return { notes, unset };
+}
+
 /** Every photo must upload: the seller approves what the preview shows, and publish checks all of them were sent. */
 async function uploadPhotos(page: Page, photos: string[]): Promise<void> {
   // Dropzone's own input sits at the end of <body>, outside #photoUpload; the basic uploader's inputs are not "multiple".
@@ -167,6 +200,9 @@ async function fillForm(
   await page.fill("#advert-form #description", fullDescription(l, opts.signOff));
   const quick = { timeout: 10_000 };
   await page.setChecked("#brand_new", advertsBrandNew(l.condition), quick);
+  const details = await setDetails(page, l);
+  notes.push(...details.notes);
+  if (details.unset.length) notes.push(`Left empty (set them with adverts_details if they matter): ${details.unset.join(" / ")}`);
   for (const [key, box] of Object.entries(SHIPPING_BOX)) {
     await page.setChecked(box, opts.delivery.includes(key as Config["advertsDelivery"][number]), quick);
   }
@@ -187,7 +223,9 @@ async function fillForm(
       .allInnerTexts()
       .catch(() => [] as string[]);
     const said = problems.map((t) => t.trim()).filter((t) => t.length > 1);
-    throw said.length ? new Error(`Adverts didn't accept the form: ${said.join(" / ")}`) : e;
+    const options = details.unset.length ? `\nDropdowns left empty, with their options: ${details.unset.join(" / ")}` : "";
+    if (said.length) throw new Error(`Adverts didn't accept the form: ${said.join(" / ")}${options}`);
+    throw options && e instanceof Error ? new Error(`${e.message.split("\n")[0]}${options}`) : e;
   });
   await page.waitForTimeout(1500);
   return { screenshot: await page.screenshot({ fullPage: true }), notes };

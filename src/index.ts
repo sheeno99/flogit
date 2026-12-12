@@ -7,7 +7,7 @@ import { z } from "zod";
 import { loadConfig, isInside } from "./config.ts";
 import { resolveWindow } from "./timewindow.ts";
 import { findInWindow, findInFolder, copyToBatch, makeItems } from "./photos.ts";
-import { CONDITIONS, parseListing, readListing, writeListing, fullDescription, fingerprint, type Listing } from "./listing.ts";
+import { CONDITIONS, parseListing, readListing, writeListing, fullDescription, fingerprint, mergeDetails, type Listing } from "./listing.ts";
 import { getContext, closeAll, type Site } from "./browser.ts";
 import { smoothLogin } from "./login.ts";
 import { facebookAuth, previewFacebook, publishFacebook, facebookMyListings } from "./sites/facebook.ts";
@@ -118,12 +118,19 @@ server.registerTool(
         .optional()
         .describe('Vinted catalogue path, names joined by " > " down to the last level, e.g. "Women > Clothing > Outerwear > Coats > Parkas"'),
       brand: z.string().optional(),
+      adverts_details: z
+        .record(z.string(), z.string())
+        .optional()
+        .describe(
+          'Adverts.ie category dropdowns by label, values as Adverts words them, e.g. {"Memory": "8GB", "Processor": "AMD"}. Make uses the brand. ' +
+            "adverts_preview lists any it left empty, with their options. Merged into the saved ones; \"\" removes one; a new adverts_category starts afresh.",
+        ),
       size: z.string().optional().describe('As Vinted labels it, e.g. "M", "UK 10", "EU 38" (Vinted needs one for clothes and shoes)'),
       colours: z.array(z.string()).optional().describe("Vinted takes at most two, named as Vinted does, e.g. Black, Navy, Light blue"),
       parcel: z.string().optional().describe('Vinted parcel size as its form names it, e.g. "Small", "Medium", "10 kg"; leave out for Vinted\'s recommendation'),
     },
   },
-  async ({ folder: given, facebook_category, adverts_category, vinted_category, ...fields }) => {
+  async ({ folder: given, facebook_category, adverts_category, vinted_category, adverts_details, ...fields }) => {
     try {
       const cfg = loadConfig();
       const folder = ourFolder(given);
@@ -137,6 +144,10 @@ server.registerTool(
           ...(adverts_category ? { adverts: adverts_category } : {}),
           ...(vinted_category ? { vinted: vinted_category } : {}),
         },
+        advertsDetails: mergeDetails(
+          adverts_category && adverts_category !== old?.category.adverts ? undefined : old?.advertsDetails,
+          adverts_details,
+        ),
         sites: old?.sites ?? {},
       });
       writeListing(folder, l);

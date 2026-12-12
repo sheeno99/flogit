@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseListing, advertsCategoryPath, advertsBrandNew, advertsPlace, sameLabel } from "../src/listing.ts";
+import { parseListing, advertsCategoryPath, advertsBrandNew, advertsPlace, sameLabel, advertsDetailValue, advertsFieldName, mergeDetails } from "../src/listing.ts";
 
 const base = { title: "IKEA Poäng armchair", description: "Comfy.", price: 40, condition: "good" };
 
@@ -94,4 +94,38 @@ test("recognises Adverts' 'ad placed' page and only that", () => {
   assert.equal(advertsPlaced("https://www.adverts.ie/sell/", ok, t), undefined);
   assert.equal(advertsPlaced("https://www.adverts.ie/armchairs/x/12345678", "Something went wrong", t), undefined);
   assert.equal(advertsPlaced("https://www.adverts.ie/armchairs/x/12345678", ok, "Grey sofa"), undefined, "must be this item's page");
+});
+
+test("a listing can carry Adverts' category-specific details", () => {
+  const l = parseListing({ ...base, advertsDetails: { Memory: "8GB", "Display Size": '14" or more' } });
+  assert.deepEqual(l.advertsDetails, { Memory: "8GB", "Display Size": '14" or more' });
+});
+
+test("finds the detail for an Adverts field by its label, ignoring the colon and case", () => {
+  const d = { memory: "8GB", "Hard disk capacity": "200GB - 500GB" };
+  assert.equal(advertsDetailValue("Memory:", d, undefined), "8GB");
+  assert.equal(advertsDetailValue("Hard disk capacity:", d, undefined), "200GB - 500GB");
+  assert.equal(advertsDetailValue("Processor:", d, undefined), undefined);
+});
+
+test("a Make field falls back to the brand, but an explicit Make wins", () => {
+  assert.equal(advertsDetailValue("Make:", {}, "Lenovo"), "Lenovo");
+  assert.equal(advertsDetailValue("Make:", undefined, "Lenovo"), "Lenovo");
+  assert.equal(advertsDetailValue("Make:", { Make: "Other" }, "Lenovo"), "Other");
+  assert.equal(advertsDetailValue("Memory:", {}, "Lenovo"), undefined);
+});
+
+test("Adverts field labels match with required markers or a trailing colon", () => {
+  assert.equal(advertsFieldName("Make: *"), "Make");
+  assert.equal(advertsFieldName("Make (required)"), "Make");
+  assert.equal(advertsFieldName(" Memory: "), "Memory");
+  assert.equal(advertsDetailValue("Make *", {}, "Lenovo"), "Lenovo");
+  assert.equal(advertsDetailValue("Memory:*", { Memory: "8GB" }, undefined), "8GB");
+});
+
+test("new Adverts details merge into the saved ones, and an empty value removes one", () => {
+  assert.deepEqual(mergeDetails({ Memory: "8GB", Make: "HP" }, { Make: "Other" }), { Memory: "8GB", Make: "Other" });
+  assert.deepEqual(mergeDetails({ Memory: "8GB" }, { Memory: "" }), undefined);
+  assert.deepEqual(mergeDetails(undefined, undefined), undefined);
+  assert.deepEqual(mergeDetails({ Memory: "8GB" }, undefined), { Memory: "8GB" });
 });

@@ -29,6 +29,8 @@ export const ListingSchema = z.object({
     })
     .default({}),
   brand: z.string().optional(),
+  /** Adverts.ie category-specific dropdowns, by the label Adverts shows, e.g. { Memory: "8GB", Processor: "AMD" }. Make defaults to the brand. */
+  advertsDetails: z.record(z.string(), z.string()).optional(),
   size: z.string().optional(),
   colours: z.array(z.string()).optional(),
   /** Vinted parcel size as its form names it ("Small", "Medium", "10 kg"…); Vinted's recommended one if unset. */
@@ -136,6 +138,18 @@ export function vintedFormProblems(f: VintedForm, l: Listing): string[] {
   return p;
 }
 
+/** An Adverts field label without its trailing colon or required/optional marker: "Make: *" -> "Make". */
+export const advertsFieldName = (label: string) =>
+  label.replace(/\((?:required|optional)\)/gi, "").replace(/[\s:*]+$/, "").trim();
+
+/** The value to choose for one of Adverts' category-specific dropdowns, matched on its label; Make falls back to the brand. */
+export function advertsDetailValue(label: string, details: Record<string, string> | undefined, brand: string | undefined): string | undefined {
+  const name = advertsFieldName(label);
+  const key = Object.keys(details ?? {}).find((k) => sameLabel(k, name));
+  if (key) return details![key];
+  return sameLabel(name, "Make") ? brand : undefined;
+}
+
 /** Adverts has no condition list, only a "Brand new item, unused with original packing" box. */
 export const advertsBrandNew = (c: Condition) => c === "new";
 
@@ -203,4 +217,10 @@ export function readListing(folder: string): Listing {
 
 export function writeListing(folder: string, l: Listing): void {
   fs.writeFileSync(file(folder), JSON.stringify(l, null, 2) + "\n");
+}
+
+/** save_listing's adverts_details: merged into the saved ones; an empty value removes that one. */
+export function mergeDetails(saved: Record<string, string> | undefined, given: Record<string, string> | undefined) {
+  const out = Object.fromEntries(Object.entries({ ...saved, ...given }).filter(([, v]) => v.trim()));
+  return Object.keys(out).length ? out : undefined;
 }
