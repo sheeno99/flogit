@@ -20,6 +20,7 @@ import {
   vintedItemIdFromUrl,
   vintedUploadReply,
   vintedFormProblems,
+  vintedNewItem,
   type VintedForm,
 } from "../listing.ts";
 
@@ -310,6 +311,24 @@ async function readForm(page: Page): Promise<VintedForm> {
   };
 }
 
+/** The seller's newest items, read with the window's own session (the wardrobe API, checked live 2026-12-12). */
+async function wardrobe(page: Page): Promise<{ id: number; title: string }[] | undefined> {
+  const token = (await page.context().cookies(SITE)).find((c) => c.name === "access_token_web")?.value ?? "";
+  let uid = "";
+  try {
+    uid = String(JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString()).sub ?? "");
+  } catch {}
+  if (!/^\d+$/.test(uid)) return undefined;
+  return page
+    .evaluate(async (url) => {
+      const r = await fetch(url, { credentials: "include", headers: { accept: "application/json" } });
+      if (!r.ok) return undefined;
+      const j = await r.json();
+      return Array.isArray(j.items) ? j.items.map((i: { id: number; title: string }) => ({ id: Number(i.id), title: String(i.title) })) : undefined;
+    }, `${SITE}/api/v2/wardrobe/${uid}/items?order=newest_first&per_page=40`)
+    .catch(() => undefined);
+}
+
 export type VintedPublishResult =
   | { placed: true; url: string; screenshot: Buffer }
   | { placed: false; reason: string; url: string; screenshot: Buffer };
@@ -336,6 +355,8 @@ export async function publishVinted(l: Listing, onBeforePost: () => void): Promi
   if (wrong.length) throw new Error(`Not uploading: the form on screen isn't right (${wrong.join("; ")}). Nothing was posted. Preview it again.`);
   // Make sure the button can be clicked (no overlay in the way) before recording "may be live"; this doesn't click.
   await upload.click({ trial: true, timeout: 10_000 });
+  // The items already there, so the new one can be told apart if Vinted's reply isn't understood.
+  const before = (await wardrobe(page))?.map((i) => i.id);
 
   // Vinted answers the Upload click with JSON naming the new item, or opens the item's page.
   let itemId: number | undefined;
@@ -360,6 +381,8 @@ export async function publishVinted(l: Listing, onBeforePost: () => void): Promi
   for (let i = 0; i < 40 && !itemId; i++) {
     await page.waitForTimeout(1500);
     itemId ??= vintedItemIdFromUrl(page.url());
+    // Vinted opens the seller's profile after uploading; look in the wardrobe every few seconds.
+    if (!itemId && before && i % 3 === 2) itemId = vintedNewItem(before, (await wardrobe(page)) ?? [], l.title);
   }
   page.off("response", onResponse);
   if (!itemId) {
