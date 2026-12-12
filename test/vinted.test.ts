@@ -109,6 +109,9 @@ test("compares the form on screen with the listing", () => {
   // Fields the category doesn't have are absent (undefined), not wrong.
   const vase = parseListing({ ...base, title: "Vase", category: { vinted: "Home > Home accessories > Vases" } });
   assert.deepEqual(vintedFormProblems({ title: "Vase", price: "€25.00", category: "Vases", condition: "Good", brand: "List without brand", color: "White" }, vase), []);
+  // Laptops have no colour field (seen live 2026-12-12): saved colours don't count against it.
+  const laptop = parseListing({ ...base, title: "Laptop", brand: "Lenovo", colours: ["Grey"], category: { vinted: "Electronics > Computers & accessories > Laptops" } });
+  assert.deepEqual(vintedFormProblems({ title: "Laptop", price: "€25.00", category: "Laptops", condition: "Good", brand: "Lenovo", color: undefined }, laptop), []);
 });
 
 test("finds the new item in the wardrobe: not there before the click, same title", () => {

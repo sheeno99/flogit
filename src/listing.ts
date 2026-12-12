@@ -134,7 +134,7 @@ export function vintedFormProblems(f: VintedForm, l: Listing): string[] {
   if (f.size !== undefined && l.size && !sameLabel(f.size, l.size)) p.push(`size is "${f.size}"`);
   if (f.brand !== undefined && l.brand && !sameLabel(f.brand, l.brand)) p.push(`brand is "${f.brand}"`);
   const colours = list(f.color);
-  if ((l.colours ?? []).some((c) => !colours.some((v) => sameLabel(v, c)))) p.push(`colours are "${f.color ?? ""}"`);
+  if (f.color !== undefined && (l.colours ?? []).some((c) => !colours.some((v) => sameLabel(v, c)))) p.push(`colours are "${f.color ?? ""}"`);
   return p;
 }
 

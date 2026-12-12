@@ -276,7 +276,7 @@ async function fillForm(page: Page, l: Listing, photos: string[], categories: st
       const guessed = await value(page, "#color");
       notes.push(guessed ? `No colour given; Vinted guessed "${guessed}" from the photos.` : "No colour given; Vinted's colour field is left empty.");
     }
-  }
+  } else if (colours.length) notes.push("This category has no colour field, so the colours are left out.");
 
   await page.fill("#price", l.price.toFixed(2));
   await page.locator("#price").blur();
