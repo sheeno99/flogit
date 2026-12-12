@@ -1,0 +1,380 @@
+// Vinted (vinted.ie). Selectors follow Vinted's data-testid / id attributes, checked live 2026-12-12.
+// The idea of driving its form by data-testid comes from revinted (https://github.com/gniax/revinted, MIT); no code is copied.
+import fs from "node:fs";
+import type { Locator, Page, Response } from "playwright";
+import { getPage } from "../browser.ts";
+import type { SiteAuth } from "../login.ts";
+import { clickSafely, withDiagnostics } from "./common.ts";
+import {
+  type Listing,
+  fullDescription,
+  pageShowsTitle,
+  sameLabel,
+  vintedCategoryPath,
+  vintedCondition,
+  vintedColours,
+  vintedParcelLabel,
+  vintedLoggedIn,
+  vintedItemId,
+  vintedItemUrl,
+  vintedItemIdFromUrl,
+  vintedUploadReply,
+  vintedFormProblems,
+  type VintedForm,
+} from "../listing.ts";
+
+const SITE = "https://www.vinted.ie";
+const NEW_URL = `${SITE}/items/new`;
+const UPLOAD = '[data-testid="upload-form-save-button"]';
+
+export const vintedAuth: SiteAuth = {
+  site: "vinted",
+  loginUrl: `${SITE}/member/signup/select_type?ref_url=%2F`,
+  homeUrl: `${SITE}/`,
+  loginPages: /vinted\.ie\/(member\/(signup|register|login)|session|oauth|auth)/,
+  // Anonymous visitors get an access token too; only a signed-in one names the user.
+  isLoggedIn: async (ctx) => vintedLoggedIn((await ctx.cookies(SITE)).find((c) => c.name === "access_token_web")?.value),
+};
+
+/** Vinted's bot protection (DataDome) can put a captcha over any page. Only the seller may solve it. */
+async function checkNotBlocked(page: Page): Promise<void> {
+  const captcha = await page.locator('iframe[src*="captcha-delivery.com"], iframe[src*="datadome"]').count().catch(() => 0);
+  if (captcha) {
+    await page.bringToFront().catch(() => {});
+    throw new Error("Vinted is showing a security check (captcha). Ask the seller to complete it in the Vinted window, then try again.");
+  }
+  if (vintedAuth.loginPages.test(page.url())) throw new Error("Vinted signed you out. Call vinted_login first.");
+}
+
+const titleOf = (cell: Locator) =>
+  cell.evaluate((e) => ((e.querySelector(".web_ui__Cell__title") ?? e) as HTMLElement).innerText.replace(/\s+/g, " ").trim());
+
+/** Visible option cells and their titles; click the one whose title is exactly `want` (no substring matches: "Good" ≠ "Very good"). */
+async function pickCell(page: Page, cells: Locator, want: string, what: string): Promise<void> {
+  const shown = cells.filter({ visible: true });
+  await shown.first().waitFor({ timeout: 10_000 });
+  const names: string[] = [];
+  for (let i = 0; i < (await shown.count()); i++) {
+    const name = await titleOf(shown.nth(i));
+    if (sameLabel(name, want)) {
+      await clickSafely(shown.nth(i));
+      await page.waitForTimeout(1000);
+      return;
+    }
+    names.push(name);
+  }
+  throw new Error(`"${want}" is not a Vinted ${what} option here. Options: ${names.filter(Boolean).join(", ")}`);
+}
+
+async function closeDropdown(page: Page): Promise<void> {
+  await page.keyboard.press("Escape").catch(() => {});
+  await page.waitForTimeout(400);
+}
+
+const value = (page: Page, sel: string) => page.locator(sel).inputValue({ timeout: 3000 }).catch(() => "");
+const has = async (page: Page, sel: string) => (await page.locator(sel).filter({ visible: true }).count()) > 0;
+
+/** Walk the catalogue: branches open the next level, the last name must be a leaf (it fills #category). */
+async function chooseCategory(page: Page, names: string[]): Promise<void> {
+  await clickSafely(page.locator("#category"));
+  const cells = page.locator('[id^="catalog-"]:not(#catalog-search-input)');
+  for (const [i, name] of names.entries()) {
+    await pickCell(page, cells, name, "category");
+    if (i < names.length - 1 && sameLabel(await value(page, "#category"), name)) {
+      throw new Error(`"${name}" is already the last level of Vinted's catalogue: drop "${names.slice(i + 1).join(" > ")}" from the category.`);
+    }
+  }
+  if (!sameLabel(await value(page, "#category"), names.at(-1)!)) {
+    const next: string[] = [];
+    const shown = cells.filter({ visible: true });
+    for (let i = 0; i < (await shown.count()); i++) next.push(await titleOf(shown.nth(i)));
+    throw new Error(`"${names.join(" > ")}" needs a more specific Vinted category. Next level: ${next.join(", ") || "(none shown)"}`);
+  }
+  await closeDropdown(page);
+}
+
+async function setBrand(page: Page, brand: string | undefined): Promise<string> {
+  await clickSafely(page.locator("#brand"));
+  if (!brand) {
+    await clickSafely(page.locator("#empty-brand"));
+    await closeDropdown(page);
+    return "Brand: none (\"List without brand\").";
+  }
+  await page.locator("#brand-search-input").fill(brand);
+  await page.waitForTimeout(2000);
+  const options = page.locator('[id^="brand-"][role="radio"]').filter({ visible: true });
+  for (let i = 0; i < (await options.count()); i++) {
+    if (sameLabel((await options.nth(i).getAttribute("aria-label")) ?? "", brand)) {
+      await clickSafely(options.nth(i));
+      await closeDropdown(page);
+      return `Brand: ${brand}.`;
+    }
+  }
+  // Not in Vinted's list: it offers to use the typed name as is.
+  if (await has(page, "#custom-select-brand")) {
+    await clickSafely(page.locator("#custom-select-brand"));
+    await closeDropdown(page);
+    return `Brand: "${brand}" isn't in Vinted's list, so it was entered as a custom brand; check it on the preview.`;
+  }
+  throw new Error(`Couldn't choose the brand "${brand}" on Vinted.`);
+}
+
+/** Sizes are chips grouped in tabs (S/M/L, EU, UK…); their labels say which system ("M", "UK 10"). */
+async function setSize(page: Page, size: string | undefined): Promise<string> {
+  await clickSafely(page.locator("#size"));
+  await page.waitForTimeout(800);
+  const chips = page.locator('[data-testid*="-grid-option-"], [data-testid^="size-"][role="radio"]').filter({ visible: true });
+  const tabs = page.locator('[data-testid="size-grid-chips"] button').filter({ visible: true });
+  const seen: string[] = [];
+  const tabCount = await tabs.count();
+  for (let t = 0; t <= tabCount; t++) {
+    if (t > 0) {
+      await clickSafely(tabs.nth(t - 1));
+      await page.waitForTimeout(600);
+    }
+    for (let i = 0; i < (await chips.count()); i++) {
+      const label = (await chips.nth(i).innerText()).replace(/\s+/g, " ").trim();
+      if (size && sameLabel(label, size)) {
+        await clickSafely(chips.nth(i));
+        await page.waitForTimeout(600);
+        await closeDropdown(page);
+        return `Size: ${label}.`;
+      }
+      if (!seen.includes(label)) seen.push(label);
+    }
+  }
+  await closeDropdown(page);
+  throw new Error(
+    `${size ? `"${size}" is not a Vinted size here` : "Vinted needs a size for this category"}. Save the listing with one of: ${seen.join(", ")}`,
+  );
+}
+
+/** Colour cells toggle, and Vinted pre-selects colours it guesses from the photos: untick unwanted ones, then tick missing ones. */
+async function setColours(page: Page, colours: string[]): Promise<void> {
+  await clickSafely(page.locator("#color"));
+  // Colour cells are data-testid="color-<id>"; "color_code_*" are their swatches.
+  const cells = page.locator('[data-testid^="color-"]:not([data-testid^="color-select"])');
+  const chosen = async () => (await value(page, "#color")).split(",").map((c) => c.trim()).filter(Boolean);
+  for (const c of await chosen()) if (!colours.some((w) => sameLabel(w, c))) await pickCell(page, cells, c, "colour");
+  for (const c of colours) if (!(await chosen()).some((v) => sameLabel(v, c))) await pickCell(page, cells, c, "colour");
+  await closeDropdown(page);
+}
+
+async function setParcel(page: Page, parcel: string | undefined): Promise<string> {
+  const cells = page.locator('[id^="package-size-"]').filter({ visible: true });
+  const options: { label: string; checked: boolean }[] = [];
+  for (let i = 0; i < (await cells.count()); i++) {
+    options.push({
+      label: vintedParcelLabel(await cells.nth(i).innerText()),
+      checked: await cells.nth(i).locator("input[type=radio]").isChecked().catch(() => false),
+    });
+  }
+  if (!options.length) return "No parcel size asked for.";
+  if (!parcel) {
+    const chosen = options.find((o) => o.checked);
+    if (!chosen) throw new Error(`Vinted needs a parcel size here: save the listing with parcel set to one of ${options.map((o) => o.label).join(", ")}.`);
+    return `Parcel size: ${chosen.label} (Vinted's recommendation).`;
+  }
+  const i = options.findIndex((o) => sameLabel(o.label, parcel));
+  if (i < 0) throw new Error(`"${parcel}" is not a Vinted parcel size here. Options: ${options.map((o) => o.label).join(", ")}`);
+  await cells.nth(i).locator("input[type=radio]").check({ timeout: 5000 }).catch(() => clickSafely(cells.nth(i)));
+  return `Parcel size: ${options[i].label}.`;
+}
+
+/** Every photo must upload: the seller approves what the preview shows. Wait for loaded thumbnails and no spinners. */
+async function uploadPhotos(page: Page, photos: string[]): Promise<void> {
+  await page.locator('[data-testid="add-photos-input"]').setInputFiles(photos, { timeout: 20_000 });
+  const state = () =>
+    page.evaluate(() => {
+      const grid = document.querySelector('[data-testid="media-upload-grid"]');
+      const loaded = [...(grid?.querySelectorAll("img") ?? [])].filter((i) => i.complete && i.naturalWidth > 0).length;
+      const busy = !!grid?.querySelector('[role="progressbar"], [class*="spinner" i], [class*="loader" i], [aria-busy="true"]');
+      return { loaded, busy };
+    });
+  let last = -1;
+  for (let i = 0; i < 60; i++) {
+    await page.waitForTimeout(1000);
+    const { loaded, busy } = await state();
+    if (loaded >= photos.length && !busy && loaded === last) return; // same count twice in a row: settled
+    last = loaded;
+  }
+  throw new Error(`Only ${(await state()).loaded} of ${photos.length} photos finished uploading to Vinted after a minute. Use fewer photos and preview again.`);
+}
+
+/** Validation messages Vinted shows under fields. */
+const formErrors = (page: Page) =>
+  page
+    .locator('[data-testid$="--error"], .web_ui__Input__note.web_ui__Input__warning, .web_ui__InputError__error')
+    .filter({ visible: true })
+    .allInnerTexts()
+    .then((t) => t.map((s) => s.trim()).filter(Boolean))
+    .catch(() => [] as string[]);
+
+/**
+ * Ticked boxes that could cost money. Any ticked checkbox on the form counts (the cookie banner's don't), and anything
+ * named like a bump or promotion is checked whatever kind of control it is.
+ */
+const paidExtrasTicked = (page: Page) =>
+  page.evaluate(() => {
+    const out: string[] = [];
+    for (const c of document.querySelectorAll<HTMLInputElement>("main input[type=checkbox], form input[type=checkbox]")) {
+      if (c.checked && !c.closest("#onetrust-consent-sdk")) out.push(c.name || c.id || "checkbox");
+    }
+    for (const e of document.querySelectorAll<HTMLElement>('#bump, [id*="bump" i], [data-testid*="bump" i], [name*="bump" i], [data-testid*="promot" i]')) {
+      const on = e instanceof HTMLInputElement ? e.checked : e.getAttribute("aria-checked") === "true" || !!e.querySelector("input:checked");
+      if (on) out.push(e.id || e.getAttribute("data-testid") || "bump");
+    }
+    return [...new Set(out)];
+  });
+
+/** Fill the whole new-listing form and stop before "Upload". Nothing is saved or published. */
+export async function previewVinted(l: Listing, photos: string[], opts: { signOff: string[] }): Promise<{ screenshot: Buffer; notes: string[] }> {
+  if (!l.category.vinted) {
+    throw new Error('This listing has no Vinted category. Set category.vinted (e.g. "Women > Clothing > Outerwear > Coats > Parkas") and save it again.');
+  }
+  const categories = vintedCategoryPath(l.category.vinted);
+  const colours = vintedColours(l);
+  if (!photos.length) throw new Error("No photos for this item.");
+  if (photos.length > 20) throw new Error(`Vinted takes at most 20 photos; this item has ${photos.length}.`);
+  for (const p of photos) if (!fs.existsSync(p)) throw new Error(`Photo not found: ${p}`);
+
+  const page = await getPage("vinted");
+  return withDiagnostics(page, "vinted", async () => {
+    try {
+      return await fillForm(page, l, photos, categories, colours, opts);
+    } catch (e) {
+      await checkNotBlocked(page); // a captcha can appear at any step; say so instead of a timeout
+      throw e;
+    }
+  });
+}
+
+async function fillForm(page: Page, l: Listing, photos: string[], categories: string[], colours: string[], opts: { signOff: string[] }) {
+  await page.goto(NEW_URL, { waitUntil: "domcontentloaded", timeout: 60_000 });
+  await page.waitForTimeout(3000);
+  await checkNotBlocked(page);
+  await page.locator("#title").waitFor({ timeout: 20_000 });
+
+  await uploadPhotos(page, photos);
+  await page.fill("#title", l.title);
+  await page.fill("#description", fullDescription(l, opts.signOff));
+  await chooseCategory(page, categories);
+  await page.waitForTimeout(2000); // the category decides which fields follow
+
+  const notes: string[] = [];
+  if (await has(page, "#brand")) notes.push(await setBrand(page, l.brand));
+  if (await has(page, "#size")) notes.push(await setSize(page, l.size));
+  if (await has(page, "#condition")) {
+    await clickSafely(page.locator("#condition"));
+    await pickCell(page, page.locator('[data-testid^="condition-"]:not([data-testid^="condition-select"])'), vintedCondition(l.condition), "condition");
+    await closeDropdown(page);
+  }
+  if (await has(page, "#color")) {
+    if (colours.length) await setColours(page, colours);
+    else {
+      const guessed = await value(page, "#color");
+      notes.push(guessed ? `No colour given; Vinted guessed "${guessed}" from the photos.` : "No colour given; Vinted's colour field is left empty.");
+    }
+  }
+
+  await page.fill("#price", l.price.toFixed(2));
+  await page.locator("#price").blur();
+  await page.waitForTimeout(800);
+  notes.push(await setParcel(page, l.parcel));
+  // Paid extra ("Sell faster with a Bump"): always off. The seller can buy one on the site themselves.
+  if ((await paidExtrasTicked(page)).length && (await has(page, "#bump"))) await clickSafely(page.locator("#bump"));
+
+  const shown = await readForm(page);
+  const problems = vintedFormProblems(shown, l);
+  const ticked = await paidExtrasTicked(page);
+  if (ticked.length) problems.push(`paid extras are ticked (${ticked.join(", ")})`);
+  const errors = await formErrors(page);
+  if (errors.length) problems.push(`Vinted says: ${errors.join(" / ")}`);
+  if (problems.length) throw new Error(`The Vinted form isn't right yet: ${problems.join("; ")}`);
+  notes.push(`Filled: ${Object.entries(shown).filter(([, v]) => v).map(([k, v]) => `${k} "${v!.slice(0, 60)}"`).join(", ")}.`);
+  await page.locator("#title").scrollIntoViewIfNeeded().catch(() => {});
+  return { screenshot: await page.screenshot({ fullPage: true }), notes };
+}
+
+/** The form's values; a field the chosen category doesn't have is left out. */
+async function readForm(page: Page): Promise<VintedForm> {
+  const read = async (f: string) => ((await page.locator(`#${f}`).count()) ? await value(page, `#${f}`) : undefined);
+  return {
+    title: (await read("title")) ?? "",
+    price: (await read("price")) ?? "",
+    category: await read("category"),
+    condition: await read("condition"),
+    brand: await read("brand"),
+    size: await read("size"),
+    color: await read("color"),
+  };
+}
+
+export type VintedPublishResult =
+  | { placed: true; url: string; screenshot: Buffer }
+  | { placed: false; reason: string; url: string; screenshot: Buffer };
+
+const shot = (page: Page) => page.screenshot().catch(() => Buffer.alloc(0));
+
+/**
+ * Upload the listing previewVinted left on screen, after checking the form still holds exactly this listing and nothing
+ * paid is ticked. `onBeforePost` runs just before the one click on "Upload", so anything after it counts as "may be live".
+ * Success is only reported once the new item's own page shows the title.
+ */
+export async function publishVinted(l: Listing, onBeforePost: () => void): Promise<VintedPublishResult> {
+  const page = await getPage("vinted");
+  const upload = page.locator(UPLOAD).filter({ visible: true }).first();
+  if (!page.url().startsWith(NEW_URL) || (await upload.count()) === 0) {
+    throw new Error(`No Vinted preview is waiting (browser is at ${page.url()}). Run vinted_preview again first.`);
+  }
+  await checkNotBlocked(page);
+  const wrong = vintedFormProblems(await readForm(page), l);
+  const ticked = await paidExtrasTicked(page);
+  if (ticked.length) wrong.push(`paid extras are ticked: ${ticked.join(", ")}`);
+  const errors = await formErrors(page);
+  if (errors.length) wrong.push(`Vinted says: ${errors.join(" / ")}`);
+  if (wrong.length) throw new Error(`Not uploading: the form on screen isn't right (${wrong.join("; ")}). Nothing was posted. Preview it again.`);
+  // Make sure the button can be clicked (no overlay in the way) before recording "may be live"; this doesn't click.
+  await upload.click({ trial: true, timeout: 10_000 });
+
+  // Vinted answers the Upload click with JSON naming the new item, or opens the item's page.
+  let itemId: number | undefined;
+  const onResponse = async (r: Response) => {
+    if (!vintedUploadReply(r.request().method(), r.status(), r.url())) return;
+    itemId ??= vintedItemId(await r.json().catch(() => null));
+  };
+  const handOver = async (reason: string): Promise<VintedPublishResult> => {
+    page.off("response", onResponse);
+    await page.bringToFront().catch(() => {});
+    return { placed: false, reason, url: page.url(), screenshot: await shot(page) };
+  };
+
+  // One plain click, no fallback: a second click event could list the item twice.
+  onBeforePost();
+  page.on("response", onResponse);
+  try {
+    await upload.click({ timeout: 10_000, noWaitAfter: true });
+  } catch (e) {
+    return handOver(`"Upload" click may not have gone through (${e instanceof Error ? e.message.split("\n")[0] : e})`);
+  }
+  for (let i = 0; i < 40 && !itemId; i++) {
+    await page.waitForTimeout(1500);
+    itemId ??= vintedItemIdFromUrl(page.url());
+  }
+  page.off("response", onResponse);
+  if (!itemId) {
+    const after = await formErrors(page);
+    const captcha = await checkNotBlocked(page).then(() => "", (e: Error) => ` ${e.message}`);
+    return handOver(`Clicked "Upload" but Vinted didn't confirm a new item (now at ${page.url()}).${after.length ? ` Vinted says: ${after.join(" / ")}.` : ""}${captcha}`);
+  }
+  if (vintedItemIdFromUrl(page.url()) !== itemId) {
+    await page.waitForTimeout(2000);
+    await page.goto(`${SITE}/items/${itemId}`, { waitUntil: "domcontentloaded", timeout: 60_000 }).catch(() => {});
+  }
+  await page.waitForTimeout(3000);
+  const body = await page.innerText("body").catch(() => "");
+  if (!vintedItemUrl(page.url()) || vintedItemIdFromUrl(page.url()) !== itemId || !pageShowsTitle(body, l.title)) {
+    return handOver(`Vinted reported item ${itemId}, but its page didn't show this title (now at ${page.url()})`);
+  }
+  return { placed: true, url: page.url().split(/[?#]/)[0], screenshot: await shot(page) };
+}
