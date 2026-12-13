@@ -31,6 +31,8 @@ export const ListingSchema = z.object({
   brand: z.string().optional(),
   /** Adverts.ie category-specific dropdowns, by the label Adverts shows, e.g. { Memory: "8GB", Processor: "AMD" }. Make defaults to the brand. */
   advertsDetails: z.record(z.string(), z.string()).optional(),
+  /** Vinted category-specific fields, by label, with values as Vinted names its options, e.g. { Model: "IdeaPad Flex 5", RAM: "8 GB" }. */
+  vintedDetails: z.record(z.string(), z.string()).optional(),
   size: z.string().optional(),
   colours: z.array(z.string()).optional(),
   /** Vinted parcel size as its form names it ("Small", "Medium", "10 kg"…); Vinted's recommended one if unset. */
@@ -121,7 +123,30 @@ export function vintedNewItem(before: number[], items: { id: number; title: stri
 }
 
 /** The form's field values as read from the page; undefined for a field this category doesn't have. */
-export type VintedForm = { title: string; price: string } & Partial<Record<"category" | "condition" | "brand" | "size" | "color", string>>;
+export type VintedForm = { title: string; price: string; details?: Record<string, string> } & Partial<
+  Record<"category" | "condition" | "brand" | "size" | "color", string>
+>;
+
+/** A Vinted field label without its marker: "Screen size (recommended)" -> "Screen size". */
+export const vintedFieldName = (label: string) => label.replace(/\((?:recommended|optional)\)/gi, "").trim();
+/** Vinted marks the fields it can do without; the others stop the upload when empty (Model, Storage capacity on Laptops). */
+export const vintedFieldRequired = (label: string) => !/\((?:recommended|optional)\)/i.test(label);
+/** The saved value for one of Vinted's category-specific fields, matched on its name. */
+export function vintedDetailValue(label: string, details: Record<string, string> | undefined): string | undefined {
+  const key = Object.keys(details ?? {}).find((k) => sameLabel(k, vintedFieldName(label)));
+  return key === undefined ? undefined : details![key];
+}
+
+/**
+ * Vinted turned the Upload down (a required field empty) and certainly created nothing: still on the form, the upload
+ * request never left the browser, and the wardrobe, read before and after, has no new item of any title.
+ */
+export const vintedRefused = (s: { url: string; uploadSent: boolean; before?: number[]; after?: { id: number }[] }) =>
+  !s.uploadSent &&
+  !!s.before &&
+  !!s.after &&
+  !s.after.some((i) => !s.before!.includes(i.id)) &&
+  /^https:\/\/www\.vinted\.ie\/items\/new(?:[?#]|$)/.test(s.url);
 
 /** What on the form differs from the listing. Empty means it matches. */
 export function vintedFormProblems(f: VintedForm, l: Listing): string[] {
@@ -133,6 +158,10 @@ export function vintedFormProblems(f: VintedForm, l: Listing): string[] {
   if (f.condition !== undefined && !sameLabel(f.condition, vintedCondition(l.condition))) p.push(`condition is "${f.condition}"`);
   if (f.size !== undefined && l.size && !sameLabel(f.size, l.size)) p.push(`size is "${f.size}"`);
   if (f.brand !== undefined && l.brand && !sameLabel(f.brand, l.brand)) p.push(`brand is "${f.brand}"`);
+  for (const [k, want] of Object.entries(l.vintedDetails ?? {})) {
+    const shown = vintedDetailValue(k, f.details);
+    if (shown !== undefined && !sameLabel(shown, want)) p.push(`${vintedFieldName(k)} is "${shown}"`);
+  }
   const colours = list(f.color);
   if (f.color !== undefined && (l.colours ?? []).some((c) => !colours.some((v) => sameLabel(v, c)))) p.push(`colours are "${f.color ?? ""}"`);
   return p;

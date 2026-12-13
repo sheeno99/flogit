@@ -29,6 +29,7 @@ Look closely at each item's photos, zooming into labels for brand, model, size a
   - **Size** (clothes and shoes): exactly as Vinted labels it, e.g. "M", "UK 10", "EU 38", "One size". If it's wrong, vinted_preview lists the sizes on offer.
   - **Brand**: from the label. One Vinted doesn't know is entered as a custom brand; none means "List without brand".
   - **Colours**: at most two, named as Vinted does (Black, Grey, White, Cream, Beige, Navy, Light blue, Dark green, Khaki, Multi…).
+  - **Details** (`vinted_details`): some categories add their own fields, e.g. Laptops has Model and Storage capacity (required), RAM, Charger included, and recommended Operating system, Processor, Screen size, Keyboard layout. Give values exactly as Vinted names its options (`{"Model": "IdeaPad Flex 5", "Storage capacity": "256 GB", "RAM": "8 GB", "Charger included": "Included", "Screen size": "14\"-15.9\" (35-39cm)"}`). vinted_preview stops with the options of any required field left empty, and notes the recommended ones it left empty.
   - **Parcel**: optional; Vinted's own size names for that category ("Small", "Medium", "Large", or "5 kg", "10 kg"…). Left out, Vinted's recommended size is used.
   - Condition maps to Vinted's: new → New with tags, like_new → Very good, good → Good, fair → Satisfactory.
 - **Price** in euro: suggest one. `facebook_price_check` gives reference prices; treat them as rough (search is fuzzy) and give the seller your reasoning.

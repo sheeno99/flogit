@@ -125,12 +125,19 @@ server.registerTool(
           'Adverts.ie category dropdowns by label, values as Adverts words them, e.g. {"Memory": "8GB", "Processor": "AMD"}. Make uses the brand. ' +
             "adverts_preview lists any it left empty, with their options. Merged into the saved ones; \"\" removes one; a new adverts_category starts afresh.",
         ),
+      vinted_details: z
+        .record(z.string(), z.string())
+        .optional()
+        .describe(
+          'Vinted category fields by label, values exactly as Vinted names its options, e.g. {"Model": "IdeaPad Flex 5", "Storage capacity": "256 GB", "RAM": "8 GB", "Charger included": "Included"}. ' +
+            "vinted_preview lists the required ones it couldn't fill, with their options. Merged into the saved ones; \"\" removes one; a new vinted_category starts afresh.",
+        ),
       size: z.string().optional().describe('As Vinted labels it, e.g. "M", "UK 10", "EU 38" (Vinted needs one for clothes and shoes)'),
       colours: z.array(z.string()).optional().describe("Vinted takes at most two, named as Vinted does, e.g. Black, Navy, Light blue"),
       parcel: z.string().optional().describe('Vinted parcel size as its form names it, e.g. "Small", "Medium", "10 kg"; leave out for Vinted\'s recommendation'),
     },
   },
-  async ({ folder: given, facebook_category, adverts_category, vinted_category, adverts_details, ...fields }) => {
+  async ({ folder: given, facebook_category, adverts_category, vinted_category, adverts_details, vinted_details, ...fields }) => {
     try {
       const cfg = loadConfig();
       const folder = ourFolder(given);
@@ -148,6 +155,7 @@ server.registerTool(
           adverts_category && adverts_category !== old?.category.adverts ? undefined : old?.advertsDetails,
           adverts_details,
         ),
+        vintedDetails: mergeDetails(vinted_category && vinted_category !== old?.category.vinted ? undefined : old?.vintedDetails, vinted_details),
         sites: old?.sites ?? {},
       });
       writeListing(folder, l);
@@ -469,6 +477,13 @@ server.registerTool(
       if (r.placed) {
         markSite(folder, l, "vinted", "published", r.url);
         return { content: [text(`Listed "${l.title}" on Vinted: ${r.url}`), ...(r.screenshot.length ? [img(r.screenshot)] : [])] };
+      }
+      if (r.refused) {
+        // Nothing new was created: put back what was recorded before the click (an earlier posting stays recorded).
+        const prior = l.sites.vinted;
+        markSite(folder, l, "vinted", prior?.status ?? "previewed", prior?.url);
+        const say = `NOT posted: ${r.reason}. Nothing was listed. Save the missing fields (vinted_details) and preview again.`;
+        return { content: [text(say), ...(r.screenshot.length ? [img(r.screenshot)] : [])], isError: true };
       }
       markSite(folder, l, "vinted", "handed_over", r.url);
       const say = `UNCONFIRMED, MAY BE LIVE: ${r.reason}. Ask the seller to check their Vinted wardrobe. Do NOT post this item again.`;

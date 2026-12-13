@@ -13,6 +13,10 @@ import {
   vintedUploadReply,
   vintedFormProblems,
   vintedNewItem,
+  vintedFieldName,
+  vintedFieldRequired,
+  vintedDetailValue,
+  vintedRefused,
 } from "../src/listing.ts";
 
 const base = { title: "Zara wool coat", description: "Warm.", price: 25, condition: "good" };
@@ -126,4 +130,37 @@ test("finds the new item in the wardrobe: not there before the click, same title
   assert.equal(vintedNewItem(before, [{ id: 444, title: "Something else" }], "TEST - please ignore"), undefined);
   // Two new ones with this title: can't tell which, so no answer.
   assert.equal(vintedNewItem([], [{ id: 1, title: "A coat" }, { id: 2, title: "A coat" }], "A coat"), undefined);
+});
+
+// Category-specific fields (seen live 2026-12-12 on Laptops: Model, Operating system (recommended), Storage capacity, RAM…).
+test("Vinted detail fields: names, required or not, saved values", () => {
+  assert.equal(vintedFieldName("Operating system (recommended)"), "Operating system");
+  assert.equal(vintedFieldName(" Storage capacity "), "Storage capacity");
+  assert.equal(vintedFieldRequired("Storage capacity"), true);
+  assert.equal(vintedFieldRequired("Screen size (recommended)"), false);
+  const d = { "storage capacity": "256 GB", RAM: "8 GB" };
+  assert.equal(vintedDetailValue("Storage capacity", d), "256 GB");
+  assert.equal(vintedDetailValue("Processor (recommended)", d), undefined);
+  assert.equal(vintedDetailValue("RAM", undefined), undefined);
+  assert.deepEqual(parseListing({ ...base, vintedDetails: d }).vintedDetails, d);
+});
+
+test("the form check compares Vinted detail fields that the listing sets", () => {
+  const l = parseListing({ ...base, title: "Laptop", brand: "Lenovo", category: { vinted: "Electronics > Computers & accessories > Laptops" }, vintedDetails: { Model: "IdeaPad Flex 5", RAM: "8 GB" } });
+  const ok = { title: "Laptop", price: "€25.00", category: "Laptops", condition: "Good", brand: "Lenovo", details: { Model: "IdeaPad Flex 5", RAM: "8 GB", "Screen size": "" } };
+  assert.deepEqual(vintedFormProblems(ok, l), []);
+  assert.match(vintedFormProblems({ ...ok, details: { Model: "IdeaPad 5", RAM: "8 GB" } }, l).join(), /Model is "IdeaPad 5"/);
+  // A saved detail the category doesn't have isn't checked (the preview says so instead).
+  assert.deepEqual(vintedFormProblems({ ...ok, details: { Model: "IdeaPad Flex 5" } }, l), []);
+});
+
+test("an Upload Vinted refused: still on the form, the upload request never sent, no new item of any title", () => {
+  const form = "https://www.vinted.ie/items/new";
+  const ok = { url: form, uploadSent: false, before: [1, 2], after: [{ id: 2, title: "x" }, { id: 1, title: "y" }] };
+  assert.equal(vintedRefused(ok), true);
+  assert.equal(vintedRefused({ ...ok, uploadSent: true }), false); // it may still be created
+  assert.equal(vintedRefused({ ...ok, after: [{ id: 3, title: "Other title" }, ...ok.after] }), false); // a new id, whatever its title
+  assert.equal(vintedRefused({ ...ok, before: undefined }), false); // the wardrobe couldn't be read before
+  assert.equal(vintedRefused({ ...ok, after: undefined }), false); // nor after
+  assert.equal(vintedRefused({ ...ok, url: "https://www.vinted.ie/member/123?promo_shown=true" }), false);
 });
